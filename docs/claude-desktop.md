@@ -5,26 +5,26 @@ and `npm run build --workspace mcp` from the repository root. Use absolute
 paths to Node and `mcp/dist/index.js`. In the local Claude Desktop MCP
 configuration, use the following shape with your own values.
 
+The included launcher reads the consumer token from the macOS Keychain
+service `crew-bus-claude` for the current user. Add the token using Keychain
+Access before starting the app. Do not put it in the JSON file.
+
 ```json
 {
   "mcpServers": {
     "crew-bus": {
-      "command": "/absolute/path/to/node",
-      "args": ["/absolute/path/to/crew-bus/mcp/dist/index.js"],
+      "command": "/absolute/path/to/crew-bus/scripts/crew-bus-claude.sh",
       "env": {
-        "CREW_BUS_API_URL": "https://your-worker.example",
-        "CREW_BUS_API_TOKEN": "REPLACE_WITH_CONSUMER_TOKEN"
+        "CREW_BUS_API_URL": "https://your-worker.example"
       }
     }
   }
 }
 ```
 
-The token value above is a placeholder. Obtain the consumer token from the
-approved credential store. Protect the local configuration with user-only
-permissions if your setup requires a token there. Never commit it or paste it
-into a conversation. A managed desktop extension can use a sensitive
-configuration field for OS secure storage. This example does not install one.
+The launcher needs Node in a standard Homebrew location or on PATH.
+Check that the Keychain entry and consumer identity match. Never paste
+the token into a conversation or commit it.
 
 After starting the app, inspect the local MCP connection in Settings or
 Connectors. Use `bus_channels`, then `bus_poll` for the relevant channel.
