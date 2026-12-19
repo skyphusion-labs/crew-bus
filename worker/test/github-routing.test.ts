@@ -6,7 +6,7 @@ import { routeGithubEvent, retryGithubEvents } from "../src/github-routing";
 function fixture() {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync("schema.sql", "utf8"));
-  db.exec("INSERT INTO github_events (delivery_id, repository, pr, event, action, url) VALUES ('d1','example/project',12,'pull_request_review','submitted','https://github.com/example/project/pull/12')");
+  db.exec("INSERT INTO github_events (delivery_id, body_sha256, repository, pr, event, action, url) VALUES ('d1','hash1','example/project',12,'pull_request_review','submitted','https://github.com/example/project/pull/12')");
   const DB = {
     prepare(sql: string) {
       let args: (string | number | null)[] = [];
@@ -15,13 +15,13 @@ function fixture() {
         async first() { return db.prepare(sql).get(...args) ?? null; },
         async run() { return { meta: { changes: Number(db.prepare(sql).run(...args).changes) } }; },
         async all() { return { results: db.prepare(sql).all(...args) }; },
-        execute() { db.prepare(sql).run(...args); },
+        execute() { return { meta: { changes: Number(db.prepare(sql).run(...args).changes) } }; },
       };
       return stmt;
     },
-    async batch(stmts: { execute(): void }[]) {
+    async batch(stmts: { execute(): unknown }[]) {
       db.exec("BEGIN");
-      try { for (const stmt of stmts) stmt.execute(); db.exec("COMMIT"); }
+      try { const result = stmts.map(stmt => stmt.execute()); db.exec("COMMIT"); return result; }
       catch (e) { db.exec("ROLLBACK"); throw e; }
     },
   };
@@ -39,7 +39,17 @@ describe("GitHub routing", () => {
     expect(db.prepare("SELECT route_state FROM github_events").get()).toMatchObject({ route_state: "routed" });
     db.close();
   });
-  it("keeps unmatched events pending and retries after configuration is fixed", async () => {
+  it("does not starve a routable event behind more than 100 unmatched events", async () => {
+    const { db, env } = fixture();
+    const insert = db.prepare("INSERT INTO github_events (delivery_id, body_sha256, repository, pr, event, action, url, received_at) VALUES (?, ?, 'other/repo', 1, 'pull_request', 'opened', 'https://example.test', '2000-01-01')");
+    for (let i = 0; i < 101; i++) insert.run("unmatched-" + i, "hash-" + i);
+    await retryGithubEvents(env as never);
+    await retryGithubEvents(env as never);
+    expect(db.prepare("SELECT route_state FROM github_events WHERE delivery_id='d1'").get()?.route_state).toBe("routed");
+    expect(db.prepare("SELECT count(*) AS n FROM github_events WHERE route_state='unrouted'").get()?.n).toBe(101);
+    db.close();
+  });
+  it("retries unmatched events after configuration is fixed", async () => {
     const { db, env } = fixture();
     const saved = env.GITHUB_ROUTES;
     env.GITHUB_ROUTES = JSON.stringify([{ repository: "example/project", channel: "general", consumers: ["missing"] }]);

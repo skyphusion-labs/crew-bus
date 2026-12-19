@@ -855,6 +855,7 @@ export async function purgeExpired(db: D1Database, env: Env): Promise<number> {
     .bind(cutoff)
     .run();
   const msgs = await db.prepare(`DELETE FROM messages WHERE created_at < ?`).bind(cutoff).run();
+  await db.prepare("DELETE FROM github_events WHERE received_at < ?").bind(cutoff).run();
   void acks;
   return msgs.meta.changes ?? 0;
 }

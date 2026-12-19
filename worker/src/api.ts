@@ -38,9 +38,14 @@ export async function handleApi(
 
   try {
     if (pathname === "/api/github-events" && request.method === "GET") {
+      const operator = (env.GITHUB_EVENT_OPERATORS ?? "").split(",").map(s => s.trim()).includes(consumer);
       const rows = await env.DB.prepare(
-        "SELECT delivery_id, repository, pr, event, action, received_at, route_state, route_attempts, message_id FROM github_events ORDER BY received_at DESC LIMIT 100"
-      ).all();
+        `SELECT e.delivery_id, e.repository, e.pr, e.event, e.action, e.received_at,
+          e.route_state, e.route_attempts, e.message_id FROM github_events e
+          LEFT JOIN messages m ON m.id = e.message_id
+          WHERE ? = 1 OR EXISTS (SELECT 1 FROM json_each(m.to_json) WHERE value = ?)
+          ORDER BY e.received_at DESC LIMIT 100`
+      ).bind(operator ? 1 : 0, consumer).all();
       return json({ ok: true, events: rows.results });
     }
     if (pathname === "/api/send" && request.method === "POST") {
