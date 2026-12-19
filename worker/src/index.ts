@@ -1,3 +1,4 @@
+import { handleGithubWebhook } from "./github-ingress";
 import type { Env } from "./env";
 import { handleApi } from "./api";
 import { handleMcp } from "./mcp";
@@ -15,6 +16,8 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const { pathname } = url;
+
+    if (pathname === "/webhooks/github") return handleGithubWebhook(request, env);
 
     if (pathname === "/health") {
       return json({ ok: true, service: "crew-bus", version: VERSION });

@@ -19,6 +19,9 @@ export function isVpcDoorbellBinding(name: string): name is VpcDoorbellBinding {
 
 export interface Env {
   DB: D1Database;
+  /** Opt-in GitHub inbound webhook secret and comma-separated repository allowlist. */
+  GITHUB_WEBHOOK_SECRET?: string;
+  GITHUB_REPOSITORIES?: string;
   // #40 doorbell VPC muxes (optional until provisioned). Keep this list in sync
   // with VPC_DOORBELL_BINDINGS above and wrangler.toml [[vpc_services]].
   DISCHORD_DOORBELL_VPC?: Fetcher;
