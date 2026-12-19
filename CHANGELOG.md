@@ -1,3 +1,16 @@
+## v0.8.0
+
+MINOR: add opt-in GitHub PR event ingress and recipient routing to the Worker.
+
+- Verify signed webhook bodies, allowlist repositories, and deduplicate deliveries.
+- Route minimal event metadata to bus consumers with bounded retries and scoped diagnostics.
+- Retain events for the configured period and document recovery and rollback.
+- Add local signed fixture coverage and desktop setup guides. Desktop idle wake remains unverified.
+
+Apply D1 migrations through the deployment workflow before serving the new code.
+Webhook registration and consumer configuration remain separate operator steps.
+The MCP package stays on its independent release train.
+
 ## v0.7.2
 
 PATCH: Cloudflare toolchain, @types/node, and undici override on main since v0.7.1. Worker-only tag; MCP stays on its own crew-bus-v* train.
