@@ -2,7 +2,8 @@
 
 crew-bus is self-hostable software: a Cloudflare Worker with a D1 store, and a stdio MCP client
 published to npm as `@skyphusion/crew-bus`. This policy covers vulnerabilities in the crew-bus
-**software**, not incidents on any particular operator instance, which the operator handles.
+**software** and the hosted crew-bus Worker that the maintainers run. Incidents on any other
+operator's self-hosted instance are that operator's to handle.
 
 ## Supported
 
@@ -21,7 +22,10 @@ We will acknowledge your report and keep you updated on the fix.
 
 ## Scope
 
-In scope: the code in this repository, including bearer-token authentication and roster
+In scope: vulnerabilities and incidents affecting the hosted crew-bus instance that the
+maintainers run. Report them through the same private reporting path above.
+
+Also in scope: the code in this repository, including bearer-token authentication and roster
 handling, per-consumer message visibility, webhook (doorbell) registration and delivery, and the
 `/mcp` and `/api/*` endpoints. Out of scope: the configuration, secrets, DNS, and Cloudflare
 account of any operator running their own instance; those are the operator's responsibility.
