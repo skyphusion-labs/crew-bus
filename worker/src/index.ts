@@ -1,3 +1,4 @@
+import { retryGithubEvents } from "./github-routing";
 import { handleGithubWebhook } from "./github-ingress";
 import type { Env } from "./env";
 import { handleApi } from "./api";
@@ -17,7 +18,7 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
-    if (pathname === "/webhooks/github") return handleGithubWebhook(request, env);
+    if (pathname === "/webhooks/github") return handleGithubWebhook(request, env, ctx);
 
     if (pathname === "/health") {
       return json({ ok: true, service: "crew-bus", version: VERSION });
@@ -35,6 +36,7 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(retryGithubEvents(env));
     ctx.waitUntil(
       purgeExpired(env.DB, env).then((deleted) => {
         console.log(JSON.stringify({ event: "purge", deleted }));

@@ -37,6 +37,12 @@ export async function handleApi(
   const consumer = consumerOrResp;
 
   try {
+    if (pathname === "/api/github-events" && request.method === "GET") {
+      const rows = await env.DB.prepare(
+        "SELECT delivery_id, repository, pr, event, action, received_at, route_state, route_attempts, message_id FROM github_events ORDER BY received_at DESC LIMIT 100"
+      ).all();
+      return json({ ok: true, events: rows.results });
+    }
     if (pathname === "/api/send" && request.method === "POST") {
       const body = await readJson(request);
       const roster = consumerNames(rosterSecret(env));
