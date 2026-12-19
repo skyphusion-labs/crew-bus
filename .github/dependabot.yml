@@ -1,0 +1,44 @@
+version: 2
+
+# PRs only (never auto-merge). Group minor/patch; majors stay separate.
+# One npm workspace: a single root package-lock.json covers worker/ and mcp/.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+    groups:
+      cloudflare-toolchain:
+        patterns:
+          - "wrangler"
+          - "@cloudflare/workers-types"
+      vitest-toolchain:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+      mcp-runtime:
+        patterns:
+          - "@modelcontextprotocol/sdk"
+          - "zod"
+      npm-minor-patch:
+        patterns: ["*"]
+        exclude-patterns:
+          - "wrangler"
+          - "@cloudflare/workers-types"
+          - "vitest"
+          - "@vitest/*"
+          - "@modelcontextprotocol/sdk"
+          - "zod"
+        update-types: ["minor", "patch"]

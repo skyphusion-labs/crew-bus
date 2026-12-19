@@ -8,10 +8,8 @@
 // (the vivijure-cf AUDIO_MIX_VPC mux-phase precedent); a registered-but-unbound
 // target logs and degrades to poll rather than throwing.
 //
-// RANCID_DOORBELL_VPC retired 2026-07-28 (fleet-chezmoi fc#1162, refs fc#1068/fc#1069): the
-// Cursor lane on rancid is gone, its doorbell mux unit and stack are absent, and nothing
-// listens on that box's :9870. rancid is now a no-sessions warm standby, so it has no seat
-// listener to ring. The allowlist is the thing that stops a webhook row naming a binding the
+// RANCID_DOORBELL_VPC retired 2026-07-28: the per-box mux it named is
+// gone and nothing listens there, so there is no listener to ring. The allowlist is the thing that stops a webhook row naming a binding the
 // Worker cannot route, so a retired box has to come OFF it.
 export const VPC_DOORBELL_BINDINGS = ["DISCHORD_DOORBELL_VPC"] as const;
 export type VpcDoorbellBinding = (typeof VPC_DOORBELL_BINDINGS)[number];
@@ -27,8 +25,8 @@ export interface Env {
   /** Comma-separated `consumer=token` entries. wrangler secret put MCP_TOKEN */
   MCP_TOKEN?: string;
   /**
-   * ADDITIVE second roster secret, same comma-separated `consumer=token` format
-   * (fleet-chezmoi #1070). wrangler secret put MCP_TOKEN_EXTRA
+   * ADDITIVE second roster secret, same comma-separated `consumer=token` format.
+   * wrangler secret put MCP_TOKEN_EXTRA
    *
    * Workers secrets are write-only, so growing the roster by rewriting MCP_TOKEN
    * means re-supplying every existing entry, and one typo silently 401s that

@@ -19,8 +19,8 @@ concurrency:
 # then run each package's scripts from its working-directory (node_modules
 # is hoisted / linked by the workspace install).
 #
-# PUBLIC-repo rule (fc#394): GitHub-hosted runners only. Org fleet pool has
-# allows_public_repositories=false so fork PRs never execute on fleet iron.
+# PUBLIC-repo rule: GitHub-hosted runners only, so fork PRs never execute on
+# self-hosted runners.
 
 jobs:
   worker:

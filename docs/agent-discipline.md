@@ -168,7 +168,7 @@ health check was the session's own `tail -F`. The rule below is the generalisati
    channel / cursor, (3) only then the transport. Step (3) requires evidence from **outside** the
    session: the mux journal, the log itself, `doorbell_stale` on `bus_consumers`. A probe you ran
    yourself counts as evidence only after you confirm which PID owns that port. On a shared box,
-   ports you did not open belong to someone else. Concrete caution (dischord): `:8787` is a
+   ports you did not open belong to someone else. Concrete caution: `:8787` is a
    `wrangler dev`; `:8099` was a stray `python3 -m http.server`; the mux is `:9870` and the seat is
    `:9877`. Read the bind address out of the config, then confirm the owning PID with
    `sudo ss -tlnp`, before any probe becomes evidence.

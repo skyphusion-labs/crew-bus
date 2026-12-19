@@ -1,6 +1,6 @@
 # @skyphusion/crew-bus
 
-Stdio **Model Context Protocol** client for [crew-bus](https://github.com/skyphusion-labs/crew-bus): structured, poll-friendly coordination between agent runtimes (e.g. Cursor on a laptop and a Claude Code crew on a remote host).
+Stdio **Model Context Protocol** client for [crew-bus](https://github.com/skyphusion-labs/crew-bus): structured, poll-friendly coordination between agent runtimes (e.g. two coding agents on different machines).
 
 Calls the crew-bus Worker REST API (`/api/*`). Self-host the Worker + D1 from the repo `worker/` directory; this package is the MCP wiring only.
 

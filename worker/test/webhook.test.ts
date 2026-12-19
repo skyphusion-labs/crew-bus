@@ -440,7 +440,7 @@ describe("webhook vpc target validation (#40)", () => {
     ).rejects.toThrow(/unknown vpc binding/);
   });
 
-  // RANCID_DOORBELL_VPC retired 2026-07-28 (fleet-chezmoi fc#1162). The assertion is inverted
+  // RANCID_DOORBELL_VPC retired 2026-07-28. The assertion is inverted
   // rather than deleted: a retired binding must be REJECTED, and that is worth a test, because
   // the failure it guards against (a webhook row pointing at a box with no listener) is silent
   // by design -- delivery just degrades to poll and logs webhook_vpc_binding_missing.

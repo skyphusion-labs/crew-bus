@@ -507,7 +507,7 @@ export async function pollMessages(
   const channel = opts.channel as Channel | undefined;
   const explicitSince = opts.since ? opts.since : undefined;
 
-  // #37 (fc#660 drill): a poll WITHOUT since resumes from the stored consumer
+  // #37: a poll WITHOUT since resumes from the stored consumer
   // cursor, so successive bare polls page FORWARD through a backlog instead of
   // re-reading the oldest page forever. A channel poll resumes from that
   // channel's watermark; a bare poll resumes from the MIN across all channels

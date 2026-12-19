@@ -6,7 +6,7 @@ import { makeFakeD1, type FakeD1State, type MessageRow } from "./fake-d1";
 // IS the consumer poll cursor: a poll WITHOUT since resumes from it, every poll
 // advances it (forward-only), and bus_mark_seen advances it too. Pre-fix, a
 // consumer with a >limit backlog re-read page 1 forever and went blind to new
-// traffic (live: fc#660 rancid drill, 2026-07-17 -- two real messages never
+// traffic (seen live 2026-07-17 -- two real messages never
 // surfaced behind a 50-message backlog).
 
 function backlogRow(i: number, createdAt: string, channel = "general"): MessageRow {

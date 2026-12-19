@@ -6,7 +6,7 @@ interface ConsumerEntry {
 }
 
 /**
- * The roster-bearing shape of Env. Two secrets, ONE roster (fleet-chezmoi #1070).
+ * The roster-bearing shape of Env. Two secrets, ONE roster.
  * Kept structural so any caller holding an Env satisfies it.
  */
 export interface RosterEnv {
@@ -16,7 +16,7 @@ export interface RosterEnv {
 
 /**
  * The full consumer roster: MCP_TOKEN and MCP_TOKEN_EXTRA joined into one
- * comma-separated secret (fleet-chezmoi #1070).
+ * comma-separated secret.
  *
  * Workers secrets are write-only, so adding consumers by rewriting MCP_TOKEN is a
  * full-roster rewrite in which one mistyped entry silently locks that consumer off
@@ -53,7 +53,7 @@ function parseConsumers(secret: string | undefined): ConsumerEntry[] {
 }
 
 /**
- * DUPLICATE-NAME GUARD (fleet-chezmoi #1070). Keep the FIRST entry per name and
+ * DUPLICATE-NAME GUARD. Keep the FIRST entry per name and
  * drop every later one.
  *
  * matchConsumer() returns the first match, so without this a name present in both

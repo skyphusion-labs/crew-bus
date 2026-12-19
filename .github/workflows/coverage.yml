@@ -1,13 +1,13 @@
 name: coverage
 
-# ESTATE `coverage` workflow (fc#2279). Edit THIS template, then re-point the copies.
+# `coverage` workflow.
 # Test: .github/scripts/tests/coverage-standard.test.sh (drives the run block below).
 #
 # Provides the `coverage` context the org ruleset requires. It replaces the old estate
 # coverage.yml, which could not go red:
 #   1. It chose what to run with `npm run --silent | grep -qE '^  coverage'`. On npm 10
 #      (Node 22) `npm run --silent` with no script name prints NOTHING, so both greps
-#      failed and every repo fell through to an echo and passed. Measured fc#2279.
+#      failed and every repo fell through to an echo and passed.
 #   2. The no-manifest branch also echoed and passed.
 #
 # This version reads scripts from package.json directly and has NO silent-pass branch.
