@@ -1,12 +1,10 @@
 # crew-bus
 
-Cross-crew message bus for **multiple agent runtimes** (e.g. Cursor on a laptop and a Claude Code
-crew on a remote host). Structured, poll-friendly coordination over MCP. Git (PRs, issues,
+Cross-crew message bus for **multiple agent runtimes** (e.g. two coding agents on
+different machines). Structured, poll-friendly coordination over MCP. Git (PRs, issues,
 runbooks) stays the durable contract; the bus is the live layer on top.
 
 **License:** AGPL-3.0-only -- we publish what we build; self-host the Worker and wire your own tokens.
-
-Design context: [fleet-chezmoi#427](https://github.com/skyphusion-labs/fleet-chezmoi/issues/427) (Skyphusion internal tracker).
 
 ## Layout
 
@@ -29,8 +27,8 @@ npm run dev
 Set secrets for local dev in `.dev.vars`:
 
 ```
-MCP_TOKEN=mackaye=dev-lead,conrad=dev-operator
-MCP_TOKEN_EXTRA=lead-fleet=dev-lead-fleet
+MCP_TOKEN=alice=dev-token-a,bob=dev-token-b
+MCP_TOKEN_EXTRA=carol=dev-token-c
 ```
 
 `MCP_TOKEN_EXTRA` is optional and purely additive: it is joined onto `MCP_TOKEN` to form one
@@ -112,13 +110,13 @@ questions; git complement; [monitor your channel correctly](./docs/agent-discipl
 
 Do not use a `v*` tag expecting an npm publish, or a `crew-bus-v*` tag expecting a Worker deploy.
 
-Production `wrangler.toml` is **not** in git. CI materializes it from Actions secret
-`SKYPHUSION_WRANGLER_TOML` (`scripts/materialize-config.mjs`). Local operators: copy
+Production `wrangler.toml` is **not** in git. `deploy.yml` materializes it from a repo Actions
+secret (`scripts/materialize-config.mjs`). Local operators: copy
 `worker/wrangler.toml.example` → `worker/wrangler.toml`.
 
 ## Public release
 
-Repo flip + npm publish checklist: [docs/PUBLIC-RELEASE.md](./docs/PUBLIC-RELEASE.md) (post-canary).
+Release checklist (npm publish, Worker deploy, secret scan): [docs/PUBLIC-RELEASE.md](./docs/PUBLIC-RELEASE.md).
 
 ## License
 

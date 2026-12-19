@@ -1,7 +1,7 @@
 name: deploy
 
 # Deploys the crew-bus Worker from CI so the live code always equals a tag on
-# main -- no laptop-local wrangler deploys (IaC doctrine; the hardcoded-0.1.0
+# main -- no hand-run wrangler deploys (IaC doctrine; the hardcoded-0.1.0
 # /health drift was only findable because deploys were hand-run).
 #
 # Trigger: push a SemVer tag (v0.1.2) on a main commit. workflow_dispatch may

@@ -1,4 +1,4 @@
-// fleet-chezmoi #1070: MCP_TOKEN_EXTRA is an ADDITIVE second roster secret.
+// MCP_TOKEN_EXTRA is an ADDITIVE second roster secret.
 // Fixtures use obvious fakes; no real token value appears here or anywhere.
 import { describe, expect, it, vi } from "vitest";
 import { consumerNames, matchConsumer, rosterSecret } from "../src/auth";

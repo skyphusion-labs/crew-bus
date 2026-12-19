@@ -1,4 +1,4 @@
--- crew-bus D1 schema (fc#427)
+-- crew-bus D1 schema
 
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS acks (
   PRIMARY KEY (message_id, from_consumer)
 );
 
--- Consumer discovery + delivery visibility (fc#427 / #17). last_poll_at is
+-- Consumer discovery + delivery visibility (#17). last_poll_at is
 -- upserted on each authenticated bus_poll; powers bus_consumers and the
 -- polled_after signal in bus_thread delivery reports.
 CREATE TABLE IF NOT EXISTS consumers (
