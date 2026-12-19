@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
+import { purgeExpired } from "../src/store";
 import type { Env } from "../src/env";
 
 function fixture() {
@@ -44,12 +45,19 @@ function fixture() {
 
 afterEach(() => vi.unstubAllGlobals());
 describe("signed GitHub review workflow", () => {
+  it("purges expired event metadata with the retention window", async () => {
+    const { db, env } = fixture();
+    db.exec("INSERT INTO github_events (delivery_id, body_sha256, repository, pr, event, action, url, received_at) VALUES ('old','old','example/project',1,'pull_request','opened','https://example.test','2000-01-01T00:00:00.000Z')");
+    await purgeExpired(env.DB, env);
+    expect(db.prepare("SELECT count(*) AS n FROM github_events").get()?.n).toBe(0);
+    db.close();
+  });
   it("keeps acknowledgements independent for two addressed consumers", async () => {
     const { db, env, ctx, drain, api } = fixture();
     env.GITHUB_ROUTES = JSON.stringify([{ repository: "example/project", pr: 12, channel: "general", consumers: ["alpha", "beta"] }]);
     vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
     const raw = JSON.stringify({ action: "submitted", repository: { full_name: "example/project" },
-      pull_request: { number: 12 } });
+      pull_request: { number: 12 }, review: { id: 1 } });
     const request = new Request("https://fixture.example/webhooks/github", { method: "POST", body: raw,
       headers: { "x-github-event": "pull_request_review", "x-github-delivery": "two-readers",
         "x-hub-signature-256": "sha256=" + createHmac("sha256", "fixture-secret").update(raw).digest("hex") } });
@@ -85,6 +93,13 @@ describe("signed GitHub review workflow", () => {
     expect(String(rings[0].body)).not.toContain("private review");
     const beta = await (await api("/api/poll?channel=general", "fixture-b")).json() as { messages: unknown[] };
     expect(beta.messages).toHaveLength(0);
+    const hidden = await (await api("/api/github-events", "fixture-b")).json() as { events: unknown[] };
+    const visible = await (await api("/api/github-events", "fixture-a")).json() as { events: unknown[] };
+    expect(hidden.events).toHaveLength(0);
+    expect(visible.events).toHaveLength(1);
+    env.GITHUB_EVENT_OPERATORS = "beta";
+    const operator = await (await api("/api/github-events", "fixture-b")).json() as { events: unknown[] };
+    expect(operator.events).toHaveLength(1);
     const alpha = await (await api("/api/poll?channel=general", "fixture-a")).json() as { pending_acks: { id: string }[] };
     expect(alpha.pending_acks).toHaveLength(1);
     const id = alpha.pending_acks[0].id;
