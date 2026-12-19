@@ -1,5 +1,6 @@
 CREATE TABLE IF NOT EXISTS github_events (
   delivery_id TEXT PRIMARY KEY,
+  body_sha256 TEXT NOT NULL UNIQUE,
   repository TEXT NOT NULL,
   pr INTEGER NOT NULL,
   event TEXT NOT NULL,

@@ -67,9 +67,20 @@ export async function handleGithubWebhook(request: Request, env: Env): Promise<R
   const event = request.headers.get("x-github-event") ?? "";
   if (event === "ping") return reply(200, "pong");
   const action = payload.action;
-  if (!Object.hasOwn(actions, event) || typeof action !== "string" || !actions[event].includes(action))
-    return reply(202, "ignored");
-  const delivery = request.headers.get("x-github-delivery") ?? "";
+  if (!Object.hasOwn(actions, event)) return reply(202, "ignored");
+  // GitHub signs the body only. Require the payload shape to agree with the
+  // unsigned event header before using it to classify a delivery.
+  const has = (name: string) => Object.keys(object(payload[name])).length > 0;
+  const shapeMatches =
+    event === "pull_request_review" ? has("review") && has("pull_request") && !has("comment") :
+    event === "pull_request_review_comment" ? has("comment") && has("pull_request") && !has("review") :
+    event === "issue_comment" ? has("comment") && has("issue") && !has("pull_request") :
+    event === "pull_request" ? has("pull_request") && !has("review") && !has("comment") :
+    event === "check_run" ? has("check_run") && !has("check_suite") :
+    event === "check_suite" ? has("check_suite") && !has("check_run") : false;
+  if (!shapeMatches) return reply(400, "event_shape");
+  if (typeof action !== "string" || !actions[event].includes(action)) return reply(202, "ignored");
+  const delivery = (request.headers.get("x-github-delivery") ?? "").toLowerCase();
   if (!/^[a-zA-Z0-9-]{1,128}$/.test(delivery)) return reply(400, "delivery");
   const pr = event === "issue_comment" ? object(payload.issue) :
     event === "check_run" || event === "check_suite"
@@ -80,9 +91,11 @@ export async function handleGithubWebhook(request: Request, env: Env): Promise<R
   if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1) return reply(202, "ignored");
   const actor = object(payload.sender).login;
   const sha = object(pr.head).sha ?? object(payload.review).commit_id ?? object(payload[event]).head_sha;
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const bodyHash = Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
   const result = await env.DB.prepare(
-    "INSERT INTO github_events (delivery_id, repository, pr, event, action, actor, commit_sha, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(delivery_id) DO NOTHING"
-  ).bind(delivery, repo, number, event, action,
+    "INSERT INTO github_events (delivery_id, body_sha256, repository, pr, event, action, actor, commit_sha, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+  ).bind(delivery, bodyHash, repo, number, event, action,
     typeof actor === "string" && /^[\w-]{1,100}$/.test(actor) ? actor : null,
     typeof sha === "string" && /^[a-f0-9]{40}$/i.test(sha) ? sha : null,
     `https://github.com/${repo}/pull/${number}`).run();

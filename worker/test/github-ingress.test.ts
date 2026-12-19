@@ -40,6 +40,15 @@ describe("GitHub ingress", () => {
     expect(sqlite.prepare("SELECT count(*) AS n FROM github_events").get()?.n).toBe(0);
     sqlite.close();
   });
+  it("deduplicates signed content across delivery IDs and checks event shape", async () => {
+    const { sqlite, env } = fixture();
+    expect(await (await handleGithubWebhook(request(payload, "pull_request_review", "ABC-123"), env)).json()).toEqual({ result: "stored" });
+    expect(await (await handleGithubWebhook(request(payload, "pull_request_review", "other-id"), env)).json()).toEqual({ result: "duplicate" });
+    expect(await (await handleGithubWebhook(request(payload, "pull_request_review", "abc-123"), env)).json()).toEqual({ result: "duplicate" });
+    expect((await handleGithubWebhook(request(payload, "pull_request", "third-id"), env)).status).toBe(400);
+    expect(sqlite.prepare("SELECT count(*) AS n FROM github_events").get()?.n).toBe(1);
+    sqlite.close();
+  });
   it("stores minimal metadata once across concurrent retries", async () => {
     const { sqlite, env } = fixture();
     const responses = await Promise.all([handleGithubWebhook(request(), env), handleGithubWebhook(request(), env)]);
@@ -55,7 +64,7 @@ describe("GitHub ingress", () => {
     const { sqlite, env } = fixture();
     expect((await handleGithubWebhook(request(payload, "push"), env)).status).toBe(202);
     expect((await handleGithubWebhook(request({ ...payload, action: "completed", check_run: { pull_requests: [] } }, "check_run"), env)).status).toBe(202);
-    expect((await handleGithubWebhook(request({ ...payload, action: "created", issue: { number: 1 } }, "issue_comment"), env)).status).toBe(202);
+    expect((await handleGithubWebhook(request({ ...payload, action: "created", pull_request: undefined, comment: { id: 1 }, issue: { number: 1 } }, "issue_comment"), env)).status).toBe(202);
     expect((await handleGithubWebhook(request(payload, "ping"), env)).status).toBe(200);
     expect(sqlite.prepare("SELECT count(*) AS n FROM github_events").get()?.n).toBe(0);
     sqlite.close();
