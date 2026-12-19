@@ -22,6 +22,10 @@ export interface Env {
   /** Opt-in GitHub inbound webhook secret and comma-separated repository allowlist. */
   GITHUB_WEBHOOK_SECRET?: string;
   GITHUB_REPOSITORIES?: string;
+  /** JSON array of repository, optional PR, channel and consumer routes. */
+  GITHUB_ROUTES?: string;
+  /** Comma-separated consumers permitted to inspect unrouted event metadata. */
+  GITHUB_EVENT_OPERATORS?: string;
   // #40 doorbell VPC muxes (optional until provisioned). Keep this list in sync
   // with VPC_DOORBELL_BINDINGS above and wrangler.toml [[vpc_services]].
   DISCHORD_DOORBELL_VPC?: Fetcher;

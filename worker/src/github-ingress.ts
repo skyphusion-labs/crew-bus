@@ -1,3 +1,4 @@
+import { routeGithubEvent } from "./github-routing";
 import type { Env } from "./env";
 
 const MAX_BYTES = 1024 * 1024;
@@ -43,7 +44,7 @@ async function readLimited(request: Request): Promise<Uint8Array<ArrayBuffer> | 
   return bytes;
 }
 
-export async function handleGithubWebhook(request: Request, env: Env): Promise<Response> {
+export async function handleGithubWebhook(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   if (!env.GITHUB_WEBHOOK_SECRET || !env.GITHUB_REPOSITORIES) return reply(404, "disabled");
   if (request.method !== "POST") return reply(405, "method");
   const signature = request.headers.get("x-hub-signature-256") ?? "";
@@ -99,5 +100,8 @@ export async function handleGithubWebhook(request: Request, env: Env): Promise<R
     typeof actor === "string" && /^[\w-]{1,100}$/.test(actor) ? actor : null,
     typeof sha === "string" && /^[a-f0-9]{40}$/i.test(sha) ? sha : null,
     `https://github.com/${repo}/pull/${number}`).run();
+  if (ctx && env.GITHUB_ROUTES) ctx.waitUntil(routeGithubEvent(env, delivery).catch(() => {
+    console.error(JSON.stringify({ event: "github_route_failed", delivery }));
+  }));
   return reply(200, result.meta.changes ? "stored" : "duplicate");
 }
