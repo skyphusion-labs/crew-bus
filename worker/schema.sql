@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS claims (
   created_at TEXT NOT NULL
 );
 
--- GitHub inbound events. Existing databases apply migration 0002.
+-- GitHub inbound events. Existing databases apply migrations 0002 to 0004.
 CREATE TABLE IF NOT EXISTS github_events (
   delivery_id TEXT PRIMARY KEY,
   body_sha256 TEXT NOT NULL UNIQUE,
@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS github_events (
   route_state TEXT NOT NULL DEFAULT 'pending',
   route_attempts INTEGER NOT NULL DEFAULT 0,
   message_id TEXT,
-  route_config TEXT
+  route_config TEXT,
+  conclusion TEXT
 );
 CREATE INDEX IF NOT EXISTS github_events_pending ON github_events(route_state, route_attempts);

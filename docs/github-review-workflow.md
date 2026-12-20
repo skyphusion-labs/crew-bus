@@ -23,7 +23,7 @@ idle desktop notification or unattended wake.
 
 ## Configuration for an authorized self-host operator
 
-Apply the existing database migrations in order, including 0002 and 0003,
+Apply the existing database migrations in order, including 0002, 0003 and 0004,
 before enabling ingress. A fresh database uses `schema.sql`. Back up the
 database and verify the target before any live change. Keep the GitHub
 webhook secret in the Worker secret store as `GITHUB_WEBHOOK_SECRET`.

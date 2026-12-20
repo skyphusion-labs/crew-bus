@@ -1,3 +1,7 @@
+## Unreleased
+
+- Worker: GitHub routing no longer floods consumers (crew-bus#186). `check_run` is stored but never routed; `check_suite` routes only when completed with a non-success conclusion, once per (repo, PR, head sha, conclusion). Routed `pull_request` and `check_suite` messages no longer require ack; reviews and comments still do. Unrouted events end as `route_state = skipped` and are not retried. Apply migration 0004 (adds `github_events.conclusion`) before serving the new code.
+
 ## v0.8.0
 
 MINOR: add opt-in GitHub PR event ingress and recipient routing to the Worker.
