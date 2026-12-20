@@ -67,7 +67,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba65da764576410e9a91d9cf9c5ce # v7.0.1
-      - run: python3 -m unittest discover -s doorbell -v
+      - name: Test local doorbells
+        run: python3 -m unittest discover -s doorbell -v
 
   ci:
     name: ci
@@ -75,7 +76,7 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require worker and mcp
+      - name: Require worker, mcp and doorbell
         run: |
           test "${{ needs.worker.result }}" = "success"
           test "${{ needs.mcp.result }}" = "success"
