@@ -54,34 +54,36 @@ database and dispatcher state together when needed.
 
 ## Optional Codex CLI wake
 
-The dispatcher resumes one explicit Codex CLI session in one repository.
+The dispatcher queues a wake for one explicit Codex session in one repository.
 Configure a separate private Codex home for each lead, with that lead's
 crew-bus MCP identity and approved permissions. Use the UUID of the intended
-session. The dispatcher never uses the most recent session as a fallback.
+session. The dispatcher uses `codex queue --thread UUID --resume`. It never uses the most recent session as a fallback.
 It passes a fixed prompt and does not execute notification content.
 
 ```sh
 python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --session 00000000-0000-0000-0000-000000000001 --watch
 ```
 
-Without `--watch`, the command checks once. A successful CLI exit advances
+Without `--watch`, the command checks once. A successful queue command advances
 the checkpoint through the receipts present when the run began. A failed
-run leaves them pending and exits with an error. Restart the dispatcher after
-resolving the failure. A crash after the CLI finishes but before the
-checkpoint is saved can cause another wake. Bus processing must tolerate
-repeat wakes. Multiple receipts can be covered by one wake.
+command leaves them pending. A crash before the checkpoint is saved can cause
+another queue attempt. Multiple receipts can be covered by one wake.
 
-This starts a noninteractive CLI turn and can consume subscription capacity.
-Use it only for a session approved for unattended work. It does not inject a
-turn into Codex Desktop or Claude Desktop. Desktop MCP retrieval and an idle
-desktop wake require separate verification. A successful CLI exit alone
-does not prove an MCP poll occurred. Check the bus delivery report and the
-session output to establish that the intended identity polled.
+The CLI can exit zero even if resuming the thread fails. The dispatcher saves
+the checkpoint before reporting a warning because the message may already
+be queued. Inspect the target session before retrying. This can consume
+subscription capacity. Use it only for sessions approved for unattended work.
+
+The command uses the local daemon selected by the Codex CLI. Whether it wakes
+the same visible Desktop thread requires a live test. A queue receipt alone
+does not prove an MCP poll occurred. Check the session and bus delivery report
+to establish which identity polled.
 
 ## Local verification
 
 ```sh
 python3 -m unittest discover -s doorbell -v
+node --test doorbell/claude_channel.test.mjs
 ```
 
 The tests use loopback HTTP, temporary databases and a mocked Codex process.
@@ -144,3 +146,46 @@ verification belong to the infrastructure change.
 
 See [Workers VPC Services](https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/)
 and [Cloudflare Tunnel routing](https://developers.cloudflare.com/tunnel/concepts/routing/).
+
+## Claude Code channel
+
+Claude Code supports push events through its Channels research preview.
+The channel bridge reads the selected listener database and sends a fixed
+wake hint over MCP stdio. It never forwards message bodies. Configure the
+bridge as a separate MCP server in the intended Claude Code project, using
+absolute paths and a unique private cursor file per session.
+
+```json
+{
+  "mcpServers": {
+    "crew-bus-doorbell": {
+      "command": "node",
+      "args": ["/path/to/crew-bus/doorbell/claude_channel.mjs",
+        "--consumer", "claude-repo-a",
+        "--db", "/private/path/a.db",
+        "--cursor", "/private/path/a-channel.json"]
+    }
+  }
+}
+```
+
+Install the repository dependencies with `npm ci`. Start an interactive
+Claude Code session with the custom channel enabled for local development.
+
+```sh
+claude --dangerously-load-development-channels server:crew-bus-doorbell
+```
+
+The development flag requires explicit confirmation. Follow the organization's
+channel policy. Anthropic requires an approved plugin for the regular
+`--channels` path during the preview. The bridge starts with the Claude Code
+session and replays receipts after its saved cursor. Do not share a cursor
+between sessions. A saved cursor proves the notification was written to the
+MCP transport, not that Claude acted on it.
+
+Claude Desktop Code sessions do not have a documented channel opt-in.
+Ordinary Desktop MCP configuration can retrieve messages during a turn.
+The channel requires a running, explicitly enabled Claude Code session.
+Verify a new turn and the correct bus poll separately. See
+[Channels](https://code.claude.com/docs/en/channels) and the
+[Channels reference](https://code.claude.com/docs/en/channels-reference).

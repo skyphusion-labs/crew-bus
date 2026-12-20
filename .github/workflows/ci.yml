@@ -61,7 +61,9 @@ jobs:
       - run: npm test
       - name: Test local doorbells
         working-directory: .
-        run: python3 -m unittest discover -s doorbell -v
+        run: |
+          python3 -m unittest discover -s doorbell -v
+          node --test doorbell/claude_channel.test.mjs
       - name: Local desktop protocol smoke
         working-directory: .
         run: node scripts/desktop-smoke.mjs

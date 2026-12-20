@@ -82,12 +82,29 @@ class DoorbellTests(unittest.TestCase):
                     dispatch(db, state, "codex-repo", root, session, root)
             self.assertFalse(state.exists())
             with patch("wake_codex.subprocess.run") as run:
+                run.return_value.stderr = ""
                 self.assertTrue(dispatch(db, state, "codex-repo", root, session, root))
                 self.assertFalse(dispatch(db, state, "codex-repo", root, session, root))
-                self.assertEqual(run.call_args.args[0][:4], ["codex", "exec", "resume", session])
+                self.assertEqual(run.call_args.args[0][:4], ["codex", "queue", "--thread", session])
+                self.assertIn("--resume", run.call_args.args[0])
                 self.assertEqual(run.call_count, 1)
             with self.assertRaises(ValueError):
                 dispatch(db, state, "codex-repo", root, "00000000-0000-0000-0000-000000000002", root)
+
+    def test_queue_warning_is_checkpointed_without_requeue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db, state = root / "rings.db", root / "state.json"
+            initialize(db, "codex-repo")
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("INSERT INTO rings VALUES (?, ?)", ("m1", "{}"))
+            session = "00000000-0000-0000-0000-000000000001"
+            with patch("wake_codex.subprocess.run") as run:
+                run.return_value.stderr = "warning: resume failed"
+                with self.assertRaises(RuntimeError):
+                    dispatch(db, state, "codex-repo", root, session, root)
+                self.assertFalse(dispatch(db, state, "codex-repo", root, session, root))
+                self.assertEqual(run.call_count, 1)
 
 
 if __name__ == "__main__":

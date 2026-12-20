@@ -162,6 +162,8 @@ def main():
     read = sub.add_parser("read")
     read.add_argument("--consumer", required=True, type=name)
     read.add_argument("--db", required=True, type=Path)
+    read.add_argument("--after", type=int, default=0)
+    read.add_argument("--sequence", action="store_true")
     args = parser.parse_args()
     if args.mode == "read":
         if not args.db.is_file():
@@ -169,8 +171,11 @@ def main():
         with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             if conn.execute("SELECT consumer FROM identity").fetchone() != (args.consumer,):
                 parser.error("database belongs to another consumer")
-            for (receipt,) in conn.execute("SELECT receipt FROM rings ORDER BY rowid"):
-                print(receipt)
+            for sequence, receipt in conn.execute(
+                "SELECT rowid, receipt FROM rings WHERE rowid > ? ORDER BY rowid", (args.after,)
+            ):
+                print(json.dumps({"sequence": sequence, "receipt": json.loads(receipt)})
+                      if args.sequence else receipt)
         return
     if args.mode == "mux":
         config = json.loads(args.config.read_text())
