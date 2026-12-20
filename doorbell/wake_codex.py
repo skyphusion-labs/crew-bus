@@ -104,6 +104,36 @@ def wake_prompt(consumer, refs):
     )
 
 
+class ThreadPolicyError(RuntimeError):
+    pass
+
+
+def verify_thread_policy(codex_home, session):
+    """Read the exact thread's last saved turn policy before every queue attempt."""
+    try:
+        session = str(uuid.UUID(session))
+        home = codex_home.resolve(strict=True)
+        matches = list((home / "sessions").rglob(f"rollout-*-{session}.jsonl"))
+        if (len(matches) != 1 or matches[0].is_symlink() or not matches[0].is_file() or
+                not matches[0].resolve().is_relative_to(home / "sessions")):
+            raise ThreadPolicyError("target thread record missing or ambiguous")
+        last = None
+        with matches[0].open() as stream:
+            for line in stream:
+                item = json.loads(line)
+                if not isinstance(item, dict):
+                    raise ValueError("record")
+                if item.get("type") == "turn_context":
+                    last = item.get("payload")
+        if (not isinstance(last, dict) or last.get("sandbox_policy") != {"type": "read-only"} or
+                last.get("approval_policy") != "on-request" or
+                last.get("approvals_reviewer") != "user"):
+            raise ThreadPolicyError("target thread policy is not permitted")
+        return True
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise ThreadPolicyError("target thread record is unreadable or invalid") from exc
+
+
 def save_state(path, value):
     temporary = path.with_name(path.name + ".tmp")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -114,10 +144,8 @@ def save_state(path, value):
     temporary.replace(path)
 
 
-def dispatch(db, state, consumer, repo, session, codex_home, executable="codex", *, restricted=False, now=None):
+def dispatch(db, state, consumer, repo, session, codex_home, executable="codex", *, now=None):
     """Reserve each attempt before invoking Codex. Ambiguous outcomes need review."""
-    if not restricted:
-        raise ValueError("confirm the target thread requires human approval for writes and commands")
     identity = state_identity(db, consumer, repo, session, codex_home)
     session = identity[3]
     if not state.is_file() or state.is_symlink():
@@ -153,6 +181,7 @@ def dispatch(db, state, consumer, repo, session, codex_home, executable="codex",
             raise RateLimit("hourly wake cap reached; stop and inspect the event source")
         if attempts and now - max(attempts) < MIN_INTERVAL:
             return False
+        verify_thread_policy(codex_home, session)
         saved["attempts"] = attempts + [now]
         saved["pending"] = last
         save_state(state, saved)
@@ -184,8 +213,6 @@ def main():
     parser.add_argument("--codex-home", required=True, type=Path)
     parser.add_argument("--allowlist-file", required=True, type=Path)
     parser.add_argument("--session", required=True, help="explicit Codex session UUID")
-    parser.add_argument("--confirm-restricted-thread", action="store_true",
-                        help="confirm the thread requires human approval for writes and commands")
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--initialize-state", action="store_true",
                         help="enroll once at the current receipt without queueing")
@@ -204,15 +231,12 @@ def main():
             print(f"crew-bus wake state initialization refused: {type(exc).__name__}", file=sys.stderr)
             return 75
         return 0
-    if not args.confirm_restricted_thread:
-        parser.error("verify the target thread permissions and pass --confirm-restricted-thread")
     delay = 2
     while True:
         try:
-            dispatch(args.db, args.state, args.consumer, args.repo, args.session, args.codex_home,
-                     restricted=True)
+            dispatch(args.db, args.state, args.consumer, args.repo, args.session, args.codex_home)
             delay = 2
-        except (RateLimit, PendingReview, StateError, BlockingIOError) as exc:
+        except (RateLimit, PendingReview, StateError, ThreadPolicyError, BlockingIOError) as exc:
             print(f"crew-bus wake stopped: {exc}", file=sys.stderr)
             return 75
         except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
