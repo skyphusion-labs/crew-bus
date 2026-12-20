@@ -92,14 +92,16 @@ export async function handleGithubWebhook(request: Request, env: Env, ctx?: Exec
   if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1) return reply(202, "ignored");
   const actor = object(payload.sender).login;
   const sha = object(pr.head).sha ?? object(payload.review).commit_id ?? object(payload[event]).head_sha;
+  const rawConclusion = event === "check_suite" ? object(payload.check_suite).conclusion : undefined;
+  const conclusion = typeof rawConclusion === "string" && /^[a-z_]{1,32}$/.test(rawConclusion) ? rawConclusion : null;
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const bodyHash = Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
   const result = await env.DB.prepare(
-    "INSERT INTO github_events (delivery_id, body_sha256, repository, pr, event, action, actor, commit_sha, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+    "INSERT INTO github_events (delivery_id, body_sha256, repository, pr, event, action, actor, commit_sha, url, conclusion) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
   ).bind(delivery, bodyHash, repo, number, event, action,
     typeof actor === "string" && /^[\w-]{1,100}$/.test(actor) ? actor : null,
     typeof sha === "string" && /^[a-f0-9]{40}$/i.test(sha) ? sha : null,
-    `https://github.com/${repo}/pull/${number}`).run();
+    `https://github.com/${repo}/pull/${number}`, conclusion).run();
   if (ctx && env.GITHUB_ROUTES) ctx.waitUntil(routeGithubEvent(env, delivery).catch(() => {
     console.error(JSON.stringify({ event: "github_route_failed", delivery }));
   }));

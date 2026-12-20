@@ -7,7 +7,8 @@ import { handleGithubWebhook } from "../src/github-ingress";
 const secret = "synthetic-fixture-secret";
 function fixture() {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync("migrations/0002_github_events.sql", "utf8"));
+  for (const f of ["0002_github_events", "0003_github_routing", "0004_github_conclusion"])
+    sqlite.exec(readFileSync(`migrations/${f}.sql`, "utf8"));
   const DB = {
     prepare(sql: string) {
       return { bind(...args: (string | number | null)[]) {
@@ -75,5 +76,14 @@ describe("GitHub ingress", () => {
     await expect(handleGithubWebhook(request(), { ...env, DB: { prepare() { throw Error("unavailable"); } } } as never)).rejects.toThrow();
     expect(await (await handleGithubWebhook(request(), env)).json()).toEqual({ result: "stored" });
     sqlite.close();
+  });
+  it("stores the check_suite conclusion and rejects odd values", async () => {
+    const { sqlite, env } = fixture();
+    const suite = (conclusion: unknown) => ({ action: "completed", repository: { full_name: "example/project" },
+      sender: { login: "gh" }, check_suite: { conclusion, head_sha: "a".repeat(40), pull_requests: [{ number: 12, head: { sha: "a".repeat(40) } }] } });
+    expect((await handleGithubWebhook(request(suite("failure"), "check_suite", "cs1"), env)).status).toBe(200);
+    expect((await handleGithubWebhook(request(suite("Bad Value!"), "check_suite", "cs2"), env)).status).toBe(200);
+    expect(sqlite.prepare("SELECT conclusion FROM github_events WHERE delivery_id='cs1'").get()?.conclusion).toBe("failure");
+    expect(sqlite.prepare("SELECT conclusion FROM github_events WHERE delivery_id='cs2'").get()?.conclusion).toBeNull();
   });
 });
