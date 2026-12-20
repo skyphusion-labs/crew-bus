@@ -198,6 +198,7 @@ class DoorbellTests(unittest.TestCase):
             db, state = root / "rings.db", root / "state.json"
             initialize(db, "codex-repo")
             session = "00000000-0000-0000-0000-000000000001"
+            initialize_state(db, state, "codex-repo", root, session, root)
             for mid, sender, ref in (("m1", "skyphusion-stranger", {"repo": "skyphusion-labs/crew-bus", "number": "191"}),
                                      ("m2", "mackaye", None)):
                 with closing(sqlite3.connect(db)) as conn, conn:
