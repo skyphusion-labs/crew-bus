@@ -178,9 +178,12 @@ class DoorbellTests(unittest.TestCase):
             allowlist = root / "allowlist.json"
             allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
             allowlist.chmod(0o600)
+            codex_bin = root / "codex"
+            codex_bin.write_text("#!/bin/sh\nexit 0\n")
+            codex_bin.chmod(0o700)
             result = subprocess.run([sys.executable, str(Path(__file__).with_name("wake_codex.py")),
                 "--consumer", "codex-repo", "--db", str(db), "--state", str(state),
-                "--repo", str(root), "--codex-home", str(root), "--allowlist-file", str(allowlist), "--session",
+                "--repo", str(root), "--codex-home", str(root), "--allowlist-file", str(allowlist), "--codex-bin", str(codex_bin), "--session",
                 "00000000-0000-0000-0000-000000000001", "--watch"],
                 capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 75)
