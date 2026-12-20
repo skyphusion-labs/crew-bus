@@ -376,8 +376,11 @@ class DoorbellTests(unittest.TestCase):
             allowlist = Path(directory) / "allowlist.json"
             allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
             allowlist.chmod(0o600)
+            codex_bin = Path(directory) / "codex"
+            codex_bin.write_text("#!/bin/sh\nexit 0\n")
+            codex_bin.chmod(0o700)
             argv = ["wake_codex", "--consumer", "codex-repo", "--db", "db", "--state", "state",
-                    "--repo", "repo", "--codex-home", "home", "--allowlist-file", str(allowlist), "--codex-bin", "/usr/bin/true", "--session",
+                    "--repo", "repo", "--codex-home", "home", "--allowlist-file", str(allowlist), "--codex-bin", str(codex_bin), "--session",
                     "00000000-0000-0000-0000-000000000001", "--watch"]
             with patch.object(sys, "argv", argv), patch("wake_codex.dispatch", side_effect=sqlite3.Error("fixture")), \
                     patch("wake_codex.time.sleep", side_effect=KeyboardInterrupt) as sleep:
