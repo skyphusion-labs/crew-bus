@@ -1,3 +1,12 @@
+## v0.8.2
+
+PATCH: add the `LAPTOP_DOORBELL_VPC` Workers VPC binding for the laptop doorbell mux (crew-bus#189, skyphusion-labs/fleet-chezmoi#3016).
+
+- The binding is allowlisted for `vpc` webhook targets and denied as an `auth_env`. It is optional in `Env`, so a deploy without the production `[[vpc_services]]` stanza still works and degrades to polling.
+- `DISCHORD_DOORBELL_VPC` stays until its retirement under crew-bus#183.
+
+The MCP package stays on its independent release train.
+
 ## v0.8.1
 
 PATCH: stop GitHub check events flooding bus consumers, and add the local doorbell tooling.
