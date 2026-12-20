@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Claude Code starts this stdio MCP server for one explicitly selected consumer.
 import { execFile } from "node:child_process";
-import { closeSync, openSync, unlinkSync, lstatSync, readFileSync } from "node:fs";
+import { closeSync, openSync, unlinkSync, fstatSync, readFileSync, constants } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,11 +17,18 @@ const { values } = parseArgs({ options: {
 const validId = value => typeof value === "string" && value.length >= 1 && value.length <= 80 && !/[^a-zA-Z0-9_-]/.test(value);
 function readSenders(path) {
   if (!path || !isAbsolute(path)) throw new Error("Private allowlist path is required");
-  const info = lstatSync(path);
-  if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid() ||
-      (info.mode & 0o077) !== 0 || info.size < 1 || info.size > 8192)
-    throw new Error("Private allowlist is unsafe");
-  const data = JSON.parse(readFileSync(path, "utf8"));
+  if (!Number.isInteger(constants.O_NOFOLLOW)) throw new Error("No-follow file opens are unavailable");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let data;
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.uid !== process.getuid() ||
+        (info.mode & 0o077) !== 0 || info.size < 1 || info.size > 8192)
+      throw new Error("Private allowlist is unsafe");
+    data = JSON.parse(readFileSync(fd, "utf8"));
+  } finally {
+    closeSync(fd);
+  }
   if (!data || Object.keys(data).sort().join(",") !== "actors,senders" ||
       !data.actors || typeof data.actors !== "object" || !Object.keys(data.actors).length ||
       !Array.isArray(data.senders) || !data.senders.length ||

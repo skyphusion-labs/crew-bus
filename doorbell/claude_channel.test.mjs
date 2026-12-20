@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { z } from "zod";
@@ -102,6 +102,23 @@ with closing(sqlite3.connect(sys.argv[2])) as conn, conn:
     assert.equal(code, 75);
     assert.match(stderr, /hourly wake cap reached/);
     assert.equal(JSON.parse(await readFile(cursor, "utf8")).sequence, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("channel refuses a symlinked private allowlist", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "crew-bus-allowlist-test-"));
+  try {
+    const roster = join(dir, "allowlist.json");
+    const link = join(dir, "link.json");
+    await writeFile(roster, JSON.stringify({ actors: { 1: "fixture" }, senders: ["fixture-sender"] }), { mode: 0o600 });
+    await symlink(roster, link);
+    const result = spawnSync(process.execPath, [resolve("doorbell/claude_channel.mjs"),
+      "--consumer", "claude-test", "--db", join(dir, "db"), "--cursor", join(dir, "cursor"),
+      "--allowlist-file", link], { encoding: "utf8", timeout: 2000 });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /allowlist|ELOOP/i);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
