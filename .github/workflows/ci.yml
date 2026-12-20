@@ -62,7 +62,7 @@ jobs:
       - name: Test local doorbells
         working-directory: .
         run: |
-          if git grep -nE '[1-9][0-9]{8,}' -- doorbell/github_pointer.py doorbell/test_github_pointer.py; then
+          if git grep -nE '[1-9][0-9]{8,}' -- doorbell/; then
             echo '::error::numeric account IDs belong in the private allowlist'
             exit 1
           fi

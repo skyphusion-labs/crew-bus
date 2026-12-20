@@ -154,7 +154,7 @@ class Listener(Handler):
             if event_actor is not None and (
                     sender != "github-webhook" or not isinstance(event_actor, dict) or
                     set(event_actor) != {"id", "login"} or
-                    type(event_actor["id"]) is not int or not 0 < event_actor["id"] <= 9007199254740991 or
+                    type(event_actor["id"]) is not int or not 0 < event_actor["id"] < 2**53 or
                     not isinstance(event_actor["login"], str) or
                     not re.fullmatch(r"[A-Za-z0-9-]{1,100}", event_actor["login"])):
                 raise ValueError("event_actor")
