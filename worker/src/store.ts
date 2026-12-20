@@ -1101,13 +1101,20 @@ async function deliverOne(
   sleep: (ms: number) => Promise<void>,
 ): Promise<void> {
   const consumer = ep.consumer;
-  // Doorbell payload: NO message body, ever. The receiver's only correct
-  // reaction is to poll the bus.
+  // The ring is a notification. Only a checked GitHub pointer may reach a wake.
+  const repo = message.refs?.repo;
+  const number = message.refs?.pr ?? message.refs?.issue;
+  const validRepo = typeof repo === "string" &&
+    /^skyphusion-labs\/[a-z0-9._-]{1,100}$/.exec(repo)?.[0] === repo;
+  const validNumber = typeof number === "string" &&
+    /^[1-9][0-9]{0,6}$/.exec(number)?.[0] === number;
   const rawBody = JSON.stringify({
     message_id: message.id,
     channel: message.channel,
     thread_id: message.thread_id,
     sent_at: message.created_at,
+    from: message.from,
+    ...(validRepo && validNumber ? { ref: { repo, number } } : {}),
   });
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = `sha256=${await hmacSha256Hex(ep.secret, `${timestamp}.${rawBody}`)}`;

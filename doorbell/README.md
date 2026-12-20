@@ -1,9 +1,10 @@
 # Local doorbells
 
-The Worker sends a signed notification containing a message ID and routing metadata.
-The notification carries no message body. A recipient must poll crew-bus with its
-own authenticated identity to retrieve the message and apply
-[agent discipline](../docs/agent-discipline.md).
+The Worker sends a signed notification containing a message ID, authenticated
+sender and, when present, a checked `skyphusion-labs/<repo>#<number>` pointer.
+The notification carries no message body. Desktop wake readers use only the
+pointer and never poll crew-bus to interpret the alert. Other bus clients may
+retrieve messages under [agent discipline](../docs/agent-discipline.md).
 
 The mux routes `POST /ring/<consumer>` to a loopback listener. Each listener has
 its own signing key and SQLite receipt database. The mux holds no keys. It
@@ -54,8 +55,8 @@ database and dispatcher state together when needed.
 ## Optional Codex CLI wake
 
 The dispatcher queues a wake for one explicit Codex session in one repository.
-Configure a separate private Codex home for each lead, with that lead's
-crew-bus MCP identity and restricted permissions. Use the UUID of the intended
+Configure a separate private Codex home for each lead with restricted permissions
+and no crew-bus MCP server. Use the UUID of the intended
 session. The dispatcher uses `codex queue --thread UUID --resume`. It never uses the most recent session as a fallback.
 It passes a fixed prompt and does not execute notification content.
 
@@ -76,7 +77,8 @@ Use only a thread that cannot write or run commands without a person
 approving. Verify those settings before starting and after any change.
 The confirmation flag records that operator check. The queue command cannot
 enforce or inspect the thread's permissions. A wake grants no approval or
-authority. It requests an inbox poll and a report only.
+authority. It asks the lead to check a GitHub item only after the sender and
+reference pass local validation. A receipt without a checked pointer does not wake.
 
 Without `--watch`, the command checks once. Receipts are coalesced for at least
 60 seconds between wakes. The dispatcher stops at 10 attempts per rolling hour.
@@ -90,7 +92,7 @@ Inspect the target thread and receipts before a controlled state repair.
 A queue attempt is recorded before calling Codex. If the command fails or
 times out, the outcome can be uncertain. Watch mode logs and backs off, and
 keeps the pending attempt blocked for operator review. Inspect the target
-thread and bus inbox before clearing a pending state. Then remove only the
+thread and GitHub item before clearing a pending state. Then remove only the
 `pending` key from that consumer's private `--state` JSON file. Keep its
 `identity`, `cursor` and `attempts` keys, especially the attempt history.
 A zero exit can still contain the documented resume warning. In that
@@ -98,8 +100,8 @@ case the cursor is saved and the warning is logged without requeueing.
 
 The command uses the local daemon selected by the Codex CLI. Whether it wakes
 the same visible Desktop thread requires a live test. A queue receipt alone
-does not prove an MCP poll occurred. Check the session and bus delivery report
-to establish which identity polled.
+does not prove the target thread opened GitHub. Check the session separately
+from the bus delivery report.
 
 ## Local verification
 

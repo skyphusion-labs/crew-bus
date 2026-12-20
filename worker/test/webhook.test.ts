@@ -176,6 +176,7 @@ describe("webhook firing (#26)", () => {
       channel: "general",
       thread_id: msg.thread_id,
       sent_at: msg.created_at,
+      from: "mackaye",
     });
     expect(payload.body).toBeUndefined();
 
@@ -528,6 +529,31 @@ describe("webhook vpc target validation (#40)", () => {
 });
 
 describe("webhook vpc firing (#40)", () => {
+  it("omits malformed or outside GitHub references from the signed ring", async () => {
+    const db = makeFakeD1(freshState());
+    const roster = ["mackaye", "albini"];
+    await setWebhook(db, "mackaye", { vpc: { binding: VPC_BINDING }, secret: "fixture-key" });
+    const { binding, calls } = fakeVpcBinding(204);
+    for (const refs of [
+      { repo: "other/crew-bus", pr: "12" },
+      { repo: "skyphusion-labs/../crew-bus", pr: "12" },
+      { repo: "skyphusion-labs/crew-bus", pr: "0" },
+      { repo: "skyphusion-labs/crew-bus", pr: "12\n" },
+    ]) {
+      const msg = await sendMessage(db, "albini", { channel: "general", to: ["mackaye"],
+        type: "status", body: "untrusted body", refs }, roster);
+      await fireWebhooks({ DB: db, [VPC_BINDING]: binding } as unknown as Env,
+        msg, roster, { sleep: noSleep });
+    }
+    expect(calls).toHaveLength(4);
+    for (const call of calls) {
+      const payload = JSON.parse(String(call.init.body));
+      expect(payload).toHaveProperty("from", "albini");
+      expect(payload).not.toHaveProperty("ref");
+      expect(JSON.stringify(payload)).not.toContain("untrusted body");
+    }
+  });
+
   it("rings through the VPC binding at /ring/<consumer>, signed + body-less, records delivery", async () => {
     const state = freshState();
     const db = makeFakeD1(state);
@@ -541,7 +567,8 @@ describe("webhook vpc firing (#40)", () => {
     const msg = await sendMessage(
       db,
       "albini",
-      { channel: "general", to: ["mackaye"], type: "status", body: "heads up" },
+      { channel: "general", to: ["mackaye"], type: "status", body: "heads up",
+        refs: { repo: "skyphusion-labs/crew-bus", pr: "191" } },
       roster,
     );
     await fireWebhooks(
@@ -571,6 +598,8 @@ describe("webhook vpc firing (#40)", () => {
       channel: "general",
       thread_id: msg.thread_id,
       sent_at: msg.created_at,
+      from: "albini",
+      ref: { repo: "skyphusion-labs/crew-bus", number: "191" },
     });
     expect(payload.body).toBeUndefined();
 

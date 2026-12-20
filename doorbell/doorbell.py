@@ -16,6 +16,8 @@ from pathlib import Path
 
 MAX_BODY = 4096
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,80}\Z")
+REPO = re.compile(r"skyphusion-labs/[a-z0-9._-]{1,100}\Z")
+NUMBER = re.compile(r"[1-9][0-9]{0,6}\Z")
 
 
 def port(value):
@@ -140,9 +142,18 @@ class Listener(Handler):
             payload = json.loads(raw)
             if not isinstance(payload, dict) or not isinstance(payload.get("message_id"), str) or not NAME.fullmatch(payload["message_id"]):
                 raise ValueError("message_id")
+            sender = payload.get("from")
+            if not isinstance(sender, str) or not NAME.fullmatch(sender):
+                raise ValueError("from")
+            ref = payload.get("ref")
+            if ref is not None and (not isinstance(ref, dict) or set(ref) != {"repo", "number"} or
+                    not isinstance(ref["repo"], str) or not REPO.fullmatch(ref["repo"]) or
+                    not isinstance(ref["number"], str) or not NUMBER.fullmatch(ref["number"])):
+                raise ValueError("ref")
             receipt = json.dumps({"consumer": self.server.consumer,
                                   "received_at": int(time.time()),
-                                  **{key: payload.get(key) for key in ("message_id", "channel", "thread_id", "sent_at")}})
+                                  **{key: payload.get(key) for key in ("message_id", "channel", "thread_id", "sent_at")},
+                                  "from": sender, "ref": ref})
         except (ValueError, UnicodeError):
             return self.reply(400)
         try:

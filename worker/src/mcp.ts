@@ -192,7 +192,7 @@ const TOOLS = [
     name: "bus_webhook_set",
     description:
       "Register or replace YOUR OWN doorbell webhook endpoint. On a successful send addressed to you, " +
-      "the bus rings a body-less doorbell ({message_id, channel, thread_id, sent_at}) signed with your " +
+      "the bus rings a body-less doorbell ({message_id, channel, thread_id, sent_at, from, ref?}) signed with your " +
       "secret (X-Bus-Signature: sha256=hmac); react by polling the bus. Provide EXACTLY ONE target: " +
       "`url` (a public https endpoint) OR `vpc` ({ binding } naming a Workers VPC doorbell mux for a " +
       "fleet seat, so no public hooks-* tunnel is needed). secret is the HMAC key (store it as a fixture, " +
