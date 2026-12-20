@@ -1,6 +1,11 @@
-## Unreleased
+## v0.8.1
 
-- Worker: GitHub routing no longer floods consumers (crew-bus#186). `check_run` is stored but never routed; `check_suite` routes only when completed with a non-success conclusion, once per (repo, PR, head sha, conclusion). Routed `pull_request` and `check_suite` messages no longer require ack; reviews and comments still do. Unrouted events end as `route_state = skipped` and are not retried. Apply migration 0004 (adds `github_events.conclusion`) before serving the new code.
+PATCH: stop GitHub check events flooding bus consumers, and add the local doorbell tooling.
+
+- Worker: GitHub routing no longer floods consumers (crew-bus#186). `check_run` is stored but never routed; `check_suite` routes only when completed with a non-success conclusion, once per (repo, PR, head sha, conclusion). Routed `pull_request` and `check_suite` messages no longer require ack; reviews and comments still do. Unrouted events end as `route_state = skipped` and are not retried. Migration 0004 adds `github_events.conclusion`; the deploy workflow applies it before serving the new code.
+- Repo tooling (not part of the Worker): `doorbell/` adds a local mux, per-consumer signed listeners, a rate-limited Codex wake dispatcher and a Claude channel bridge (crew-bus#184). Nothing is registered or live; rollout follows skyphusion-labs/fleet-chezmoi#3016.
+
+The MCP package stays on its independent release train.
 
 ## v0.8.0
 
