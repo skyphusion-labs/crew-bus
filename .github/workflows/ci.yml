@@ -63,9 +63,15 @@ jobs:
         working-directory: .
         run: node scripts/desktop-smoke.mjs
 
+  doorbell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba65da764576410e9a91d9cf9c5ce # v7.0.1
+      - run: python3 -m unittest discover -s doorbell -v
+
   ci:
     name: ci
-    needs: [worker, mcp]
+    needs: [worker, mcp, doorbell]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -73,3 +79,4 @@ jobs:
         run: |
           test "${{ needs.worker.result }}" = "success"
           test "${{ needs.mcp.result }}" = "success"
+          test "${{ needs.doorbell.result }}" = "success"

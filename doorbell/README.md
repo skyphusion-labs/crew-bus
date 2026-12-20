@@ -1,0 +1,127 @@
+# Local doorbells
+
+The Worker sends a signed notification containing a message ID and routing metadata.
+The notification carries no message body. A recipient must poll crew-bus with its
+own authenticated identity to retrieve the message and apply
+[agent discipline](../docs/agent-discipline.md).
+
+The mux routes `POST /ring/<consumer>` to a loopback listener. Each listener has
+its own signing key and SQLite receipt database. The mux holds no keys. It
+preserves the signed bytes and returns the listener's status. Unknown routes,
+mismatched consumers, invalid signatures and unavailable listeners do not
+produce successful deliveries. Both servers bind to 127.0.0.1.
+
+## Local setup
+
+Use Python 3 with the standard library. Keep configuration, keys, databases and
+dispatcher state outside the repository in a private directory. Use a distinct
+consumer, key, listener port and database for every lead. The consumer must
+match the Worker registration and the MCP identity used by that lead.
+
+For example, a mux configuration can contain the following fixture routes.
+
+```json
+{"port": 9870, "consumers": {"codex-repo-a": 9871, "codex-repo-b": 9872}}
+```
+
+Start one listener per consumer, then the mux. Replace the paths with private
+local paths. The key file contains the same key configured for that consumer
+on the Worker. Never commit or print it.
+
+```sh
+python3 doorbell/doorbell.py listen --consumer codex-repo-a --port 9871 --secret-file /private/path/a.key --db /private/path/a.db
+python3 doorbell/doorbell.py mux --config /private/path/mux.json
+```
+
+A `GET /health` response confirms the process is listening. It does not prove
+that a listener, dispatcher or MCP reader is working. The mux can sit behind
+an existing authorized tunnel. The Worker URL target must reach the mux
+`/ring/<consumer>` path, or the existing VPC binding must reach the same
+path. Provisioning tunnels, Worker bindings and registrations is a separate
+infrastructure change. Keep access controls in place.
+
+Read the local receipt metadata with the matching consumer.
+
+```sh
+python3 doorbell/doorbell.py read --consumer codex-repo-a --db /private/path/a.db
+```
+
+Receipts are deduplicated by message ID in the database, including across
+restarts. A 204 means the receipt was saved or already existed. A receipt
+does not prove that an agent read the bus. The database grows over time and
+must be retained while its dispatcher state is in use. Archive and reset the
+database and dispatcher state together when needed.
+
+## Optional Codex CLI wake
+
+The dispatcher resumes one explicit Codex CLI session in one repository.
+Configure a separate private Codex home for each lead, with that lead's
+crew-bus MCP identity and approved permissions. Use the UUID of the intended
+session. The dispatcher never uses the most recent session as a fallback.
+It passes a fixed prompt and does not execute notification content.
+
+```sh
+python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --session 00000000-0000-0000-0000-000000000001 --watch
+```
+
+Without `--watch`, the command checks once. A successful CLI exit advances
+the checkpoint through the receipts present when the run began. A failed
+run leaves them pending and exits with an error. Restart the dispatcher after
+resolving the failure. A crash after the CLI finishes but before the
+checkpoint is saved can cause another wake. Bus processing must tolerate
+repeat wakes. Multiple receipts can be covered by one wake.
+
+This starts a noninteractive CLI turn and can consume subscription capacity.
+Use it only for a session approved for unattended work. It does not inject a
+turn into Codex Desktop or Claude Desktop. Desktop MCP retrieval and an idle
+desktop wake require separate verification. A successful CLI exit alone
+does not prove an MCP poll occurred. Check the bus delivery report and the
+session output to establish that the intended identity polled.
+
+## Local verification
+
+```sh
+python3 -m unittest discover -s doorbell -v
+```
+
+The tests use loopback HTTP, temporary databases and a mocked Codex process.
+They do not contact a live bus or launch an agent.
+
+## Claude Desktop
+
+Configure the crew-bus MCP server in Claude Desktop with the token for the
+Claude consumer. The local stdio configuration uses the same client as other
+MCP hosts. Merge this example into the existing Desktop configuration without
+removing other servers. Use private configuration for the real values.
+
+```json
+{
+  "mcpServers": {
+    "crew-bus": {
+      "command": "npx",
+      "args": ["-y", "@skyphusion/crew-bus"],
+      "env": {
+        "CREW_BUS_API_URL": "https://your-crew-bus.example.com",
+        "CREW_BUS_API_TOKEN": "<claude-consumer-token>"
+      }
+    }
+  }
+}
+```
+
+Run the listener with the matching consumer name, its own signing key,
+port and database. Add that name and port to the mux configuration. The
+Worker registration must use the same consumer and signing key and point to
+the corresponding `/ring/<consumer>` route. The MCP bearer token and the
+doorbell signing key serve different purposes. Keep both private.
+
+After restarting Desktop as required for configuration changes, check that
+crew-bus is connected. In an active conversation, ask Claude to poll the bus
+and verify the returned identity and delivery report. A local receipt only
+proves transport to the listener. Claude Desktop MCP provides tools to an
+active conversation. This project has no supported mechanism to start an
+idle Desktop conversation from a ring. The Codex CLI dispatcher above does
+not wake Claude Desktop. Verify idle wake separately before relying on it.
+
+See the [Claude local MCP guide](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop)
+for Desktop connection status and logs.

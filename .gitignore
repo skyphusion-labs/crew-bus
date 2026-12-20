@@ -13,3 +13,6 @@ worker/wrangler.toml
 
 worker-configuration.d.ts
 worker/.deploy-tokens.env
+
+__pycache__/
+*.pyc
