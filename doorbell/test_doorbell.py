@@ -99,8 +99,12 @@ class DoorbellTests(unittest.TestCase):
                         headers = signed(raw)
                         self.assertEqual(request(port, path, raw, headers + [("Content-Length", str(len(raw)))]), 400)
                         self.assertEqual(request(port, path, raw, headers + [("Transfer-Encoding", "chunked")]), 400)
-                        self.assertEqual(request(port, path, b"", [("Content-Length", "4097"),
-                            ("X-Bus-Consumer", "codex-repo")]), 400)
+                        oversized = b'{"message_id":"msg_too_large"}'
+                        oversized += b" " * (4097 - len(oversized))
+                        self.assertEqual(request(port, path, oversized, signed(oversized)), 400)
+                        maximum = b'{"message_id":"msg_at_limit"}'
+                        maximum += b" " * (4096 - len(maximum))
+                        self.assertEqual(request(port, path, maximum, signed(maximum)), 204)
                     self.assertEqual(request(mux, "/ring/codex-repo", raw,
                         signed(raw) + [("X-Bus-Signature", "duplicate")]), 400)
                     for payload in (b"[]", b"null", b'{"message_id":"bad text"}',

@@ -35,10 +35,9 @@ python3 doorbell/doorbell.py mux --config /private/path/mux.json
 
 A `GET /health` response confirms the process is listening. It does not prove
 that a listener, dispatcher or MCP reader is working. The mux can sit behind
-an existing authorized tunnel. The Worker URL target must reach the mux
-`/ring/<consumer>` path, or the existing VPC binding must reach the same
-path. Provisioning tunnels, Worker bindings and registrations is a separate
-infrastructure change. Keep access controls in place.
+an existing authorized tunnel. The Worker VPC binding must reach the mux
+`/ring/<consumer>` path. Provisioning tunnels, Worker bindings and registrations
+is a separate infrastructure change. Keep access controls in place.
 
 Read the local receipt metadata with the matching consumer.
 
@@ -79,8 +78,10 @@ restart supervisor without backoff and operator review of a stopped job.
 A queue attempt is recorded before calling Codex. If the command fails or
 times out, the outcome can be uncertain. Watch mode logs and backs off, and
 keeps the pending attempt blocked for operator review. Inspect the target
-thread and bus inbox before clearing a pending state. Preserve the attempt
-history. A zero exit can still contain the documented resume warning. In that
+thread and bus inbox before clearing a pending state. Then remove only the
+`pending` key from that consumer's private `--state` JSON file. Keep its
+`identity`, `cursor` and `attempts` keys, especially the attempt history.
+A zero exit can still contain the documented resume warning. In that
 case the cursor is saved and the warning is logged without requeueing.
 
 The command uses the local daemon selected by the Codex CLI. Whether it wakes
