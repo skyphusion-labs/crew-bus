@@ -125,3 +125,22 @@ not wake Claude Desktop. Verify idle wake separately before relying on it.
 
 See the [Claude local MCP guide](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop)
 for Desktop connection status and logs.
+
+## Transport choice
+
+Prefer a Cloudflare Tunnel with a Workers VPC Service binding for a private
+mux. Run cloudflared on the host that can reach the mux. Configure the VPC
+Service to reach the mux HTTP port and bind that service to the Worker. The
+existing Worker VPC delivery path sends the consumer in the URL path and
+preserves the signed body. A service binding restricts access to the configured
+service. Confirm that the tunnel can reach the loopback listener from its
+own host before rollout.
+
+A published tunnel hostname can also serve the Worker's HTTPS URL target.
+That creates a public ingress route and needs an appropriate access policy.
+The Worker supports an optional authorization header for that route. Both
+transports still require the per-consumer signature. Provisioning and
+verification belong to the infrastructure change.
+
+See [Workers VPC Services](https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/)
+and [Cloudflare Tunnel routing](https://developers.cloudflare.com/tunnel/concepts/routing/).
