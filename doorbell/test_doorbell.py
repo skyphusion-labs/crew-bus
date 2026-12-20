@@ -189,17 +189,32 @@ class DoorbellTests(unittest.TestCase):
             self.assertEqual(result.returncode, 75)
             self.assertIn("wake state is missing or invalid", result.stderr)
             self.assertFalse(state.exists())
-    def test_wake_cli_rejects_path_lookup_for_codex(self):
+    def test_wake_cli_requires_absolute_regular_executable(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            executable = root / "codex"
+            executable.write_text("#!/bin/sh\nexit 0\n")
+            executable.chmod(0o700)
+            link = root / "codex-link"
+            link.symlink_to(executable)
+            allowlist = root / "allowlist.json"
+            allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
+            allowlist.chmod(0o600)
             args = [sys.executable, str(Path(__file__).with_name("wake_codex.py")),
                     "--consumer", "codex-repo", "--db", str(root / "db"),
                     "--state", str(root / "state"), "--repo", str(root),
-                    "--codex-home", str(root), "--session",
+                    "--codex-home", str(root), "--allowlist-file", str(allowlist), "--session",
                     "00000000-0000-0000-0000-000000000001"]
-            result = subprocess.run(args + ["--codex-bin", "codex"], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("absolute regular file", result.stderr)
+            for candidate in ("codex", str(link)):
+                with self.subTest(candidate=candidate):
+                    result = subprocess.run(args + ["--codex-bin", candidate],
+                                            cwd=root, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("absolute regular file", result.stderr)
+            result = subprocess.run(args + ["--codex-bin", str(executable)],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 2)
+            self.assertNotIn("absolute regular file", result.stderr)
 
     def test_routes_reject_shared_ports(self):
         with self.assertRaises(ValueError):
