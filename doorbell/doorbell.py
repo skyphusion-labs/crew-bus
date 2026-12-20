@@ -41,6 +41,8 @@ def routes(config):
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 5
+
     def log_message(self, *args):
         pass
 
@@ -74,6 +76,9 @@ class Mux(Handler):
         target = self.server.routes.get(consumer)
         if target is None:
             return self.reply(404)
+        if any(len(self.headers.get_all(key, [])) != 1 for key in self.headers.keys()
+               if key.lower().startswith("x-bus-")):
+            return self.reply(400)
         if self.headers.get("X-Bus-Consumer") != consumer:
             return self.reply(421)
         try:
@@ -133,7 +138,7 @@ class Listener(Handler):
             return self.reply(401)
         try:
             payload = json.loads(raw)
-            if not isinstance(payload, dict) or not isinstance(payload.get("message_id"), str) or not payload["message_id"]:
+            if not isinstance(payload, dict) or not isinstance(payload.get("message_id"), str) or not NAME.fullmatch(payload["message_id"]):
                 raise ValueError("message_id")
             receipt = json.dumps({"consumer": self.server.consumer,
                                   "received_at": int(time.time()),
@@ -171,11 +176,18 @@ def main():
         with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             if conn.execute("SELECT consumer FROM identity").fetchone() != (args.consumer,):
                 parser.error("database belongs to another consumer")
-            for sequence, receipt in conn.execute(
-                "SELECT rowid, receipt FROM rings WHERE rowid > ? ORDER BY rowid", (args.after,)
-            ):
-                print(json.dumps({"sequence": sequence, "receipt": json.loads(receipt)})
-                      if args.sequence else receipt)
+            query = "SELECT rowid, receipt FROM rings WHERE rowid > ? ORDER BY rowid"
+            if args.sequence:
+                query += " LIMIT 1000"
+            for sequence, receipt in conn.execute(query, (args.after,)):
+                if args.sequence:
+                    try:
+                        decoded = json.loads(receipt)
+                    except (ValueError, TypeError):
+                        decoded = None
+                    print(json.dumps({"sequence": sequence, "receipt": decoded}))
+                else:
+                    print(receipt)
         return
     if args.mode == "mux":
         config = json.loads(args.config.read_text())
@@ -186,6 +198,8 @@ def main():
         server = ThreadingHTTPServer(("127.0.0.1", bind_port), Mux)
         server.routes = mapping
     else:
+        if args.secret_file.stat().st_mode & 0o077:
+            parser.error("secret file must have no group or other permissions")
         secret = args.secret_file.read_bytes().strip()
         if not secret:
             parser.error("secret file is empty")

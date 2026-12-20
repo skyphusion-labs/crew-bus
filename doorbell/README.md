@@ -56,23 +56,32 @@ database and dispatcher state together when needed.
 
 The dispatcher queues a wake for one explicit Codex session in one repository.
 Configure a separate private Codex home for each lead, with that lead's
-crew-bus MCP identity and approved permissions. Use the UUID of the intended
+crew-bus MCP identity and restricted permissions. Use the UUID of the intended
 session. The dispatcher uses `codex queue --thread UUID --resume`. It never uses the most recent session as a fallback.
 It passes a fixed prompt and does not execute notification content.
 
 ```sh
-python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --session 00000000-0000-0000-0000-000000000001 --watch
+python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --session 00000000-0000-0000-0000-000000000001 --confirm-restricted-thread --watch
 ```
 
-Without `--watch`, the command checks once. A successful queue command advances
-the checkpoint through the receipts present when the run began. A failed
-command leaves them pending. A crash before the checkpoint is saved can cause
-another queue attempt. Multiple receipts can be covered by one wake.
+The target thread's sandbox and approval policy are the actual control.
+Use only a thread that cannot write or run commands without a person
+approving. Verify those settings before starting and after any change.
+The confirmation flag records that operator check. The queue command cannot
+enforce or inspect the thread's permissions. A wake grants no approval or
+authority. It requests an inbox poll and a report only.
 
-The CLI can exit zero even if resuming the thread fails. The dispatcher saves
-the checkpoint before reporting a warning because the message may already
-be queued. Inspect the target session before retrying. This can consume
-subscription capacity. Use it only for sessions approved for unattended work.
+Without `--watch`, the command checks once. Receipts are coalesced for at least
+60 seconds between wakes. The dispatcher stops at 10 attempts per rolling hour.
+The attempt history is stored with the cursor. Do not run under an automatic
+restart supervisor without backoff and operator review of a stopped job.
+
+A queue attempt is recorded before calling Codex. If the command fails or
+times out, the outcome can be uncertain. Watch mode logs and backs off, and
+keeps the pending attempt blocked for operator review. Inspect the target
+thread and bus inbox before clearing a pending state. Preserve the attempt
+history. A zero exit can still contain the documented resume warning. In that
+case the cursor is saved and the warning is logged without requeueing.
 
 The command uses the local daemon selected by the Codex CLI. Whether it wakes
 the same visible Desktop thread requires a live test. A queue receipt alone
@@ -130,7 +139,7 @@ for Desktop connection status and logs.
 
 ## Transport choice
 
-Prefer a Cloudflare Tunnel with a Workers VPC Service binding for a private
+Use a Cloudflare Tunnel with a Workers VPC Service binding for the private
 mux. Run cloudflared on the host that can reach the mux. Configure the VPC
 Service to reach the mux HTTP port and bind that service to the Worker. The
 existing Worker VPC delivery path sends the consumer in the URL path and
@@ -138,11 +147,10 @@ preserves the signed body. A service binding restricts access to the configured
 service. Confirm that the tunnel can reach the loopback listener from its
 own host before rollout.
 
-A published tunnel hostname can also serve the Worker's HTTPS URL target.
-That creates a public ingress route and needs an appropriate access policy.
-The Worker supports an optional authorization header for that route. Both
-transports still require the per-consumer signature. Provisioning and
-verification belong to the infrastructure change.
+This setup does not support a published hostname. The mux has no local
+authorization check for an Access header. A public route would require a
+separate Worker change for Access service-token headers and an Access policy
+with no bypass. Use only the private VPC path for this estate.
 
 See [Workers VPC Services](https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/)
 and [Cloudflare Tunnel routing](https://developers.cloudflare.com/tunnel/concepts/routing/).
@@ -189,3 +197,15 @@ The channel requires a running, explicitly enabled Claude Code session.
 Verify a new turn and the correct bus poll separately. See
 [Channels](https://code.claude.com/docs/en/channels) and the
 [Channels reference](https://code.claude.com/docs/en/channels-reference).
+
+The channel coalesces receipts into one notification per batch and waits at
+least 60 seconds between notifications. It stops at 10 attempts per rolling
+hour. Cursor state records attempts before sending. If a process stops during
+delivery, the next start skips the uncertain batch and logs a warning so the
+operator can inspect the inbox. A stale cursor lock after a forced termination
+must be removed only after confirming the owning process has stopped.
+
+Use a restricted Claude session with human approval for writes and commands.
+A channel wake grants no authority. Do not automatically restart a stopped
+channel without backoff and operator review. The cursor and attempt history
+must remain private and persist across restarts.
