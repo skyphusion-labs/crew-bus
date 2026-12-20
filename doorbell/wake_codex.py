@@ -212,6 +212,8 @@ def main():
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--codex-home", required=True, type=Path)
     parser.add_argument("--allowlist-file", required=True, type=Path)
+    parser.add_argument("--codex-bin", required=True, type=Path,
+                        help="absolute, resolved Codex executable path")
     parser.add_argument("--session", required=True, help="explicit Codex session UUID")
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--initialize-state", action="store_true",
@@ -223,6 +225,9 @@ def main():
     except AllowlistError as exc:
         print(f"crew-bus wake stopped: {exc}", file=sys.stderr)
         return 75
+    if (not args.codex_bin.is_absolute() or args.codex_bin.is_symlink() or
+            not args.codex_bin.is_file() or not os.access(args.codex_bin, os.X_OK)):
+        parser.error("--codex-bin must name an absolute regular file, not a PATH lookup or symlink")
     if args.initialize_state:
         try:
             initialize_state(args.db, args.state, args.consumer, args.repo, args.session,
@@ -234,7 +239,8 @@ def main():
     delay = 2
     while True:
         try:
-            dispatch(args.db, args.state, args.consumer, args.repo, args.session, args.codex_home)
+            dispatch(args.db, args.state, args.consumer, args.repo, args.session, args.codex_home,
+                     executable=str(args.codex_bin))
             delay = 2
         except (RateLimit, PendingReview, StateError, ThreadPolicyError, BlockingIOError) as exc:
             print(f"crew-bus wake stopped: {exc}", file=sys.stderr)

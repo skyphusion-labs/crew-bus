@@ -70,11 +70,11 @@ Initialization records the current receipt position and does not queue a wake
 for older rings. Use the same consumer, paths and session UUID for both commands.
 
 ```sh
-python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --session 00000000-0000-0000-0000-000000000001 --initialize-state
+python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --codex-bin /private/path/codex --session 00000000-0000-0000-0000-000000000001 --initialize-state
 ```
 
 ```sh
-python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --session 00000000-0000-0000-0000-000000000001 --watch
+python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --codex-bin /private/path/codex --session 00000000-0000-0000-0000-000000000001 --watch
 ```
 
 The dispatcher reads the target thread's last saved turn context before every
