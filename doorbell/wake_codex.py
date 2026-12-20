@@ -15,12 +15,12 @@ import time
 import uuid
 
 from doorbell import name
+from allowlist import AllowlistError, load_allowlist
 
 MIN_INTERVAL = 60
 MAX_PER_HOUR = 10
 MAX_REFS = 5
-ALLOWED_SENDERS = frozenset({"mackaye", "strummer", "rollins", "joan", "ernst", "albini",
-                             "codex-desktop", "claude-desktop", "github-webhook"})
+ALLOWED_SENDERS = frozenset()
 REPO = re.compile(r"skyphusion-labs/[a-z0-9._-]{1,100}\Z")
 NUMBER = re.compile(r"[1-9][0-9]{0,6}\Z")
 RESUME_WARNING = "Warning: message was queued, but could not resume thread "
@@ -84,7 +84,8 @@ def load_state(state, identity):
 
 
 def checked_ref(receipt):
-    if not isinstance(receipt, dict) or receipt.get("from") not in ALLOWED_SENDERS:
+    if (not isinstance(receipt, dict) or receipt.get("from") not in ALLOWED_SENDERS or
+            receipt.get("from") == "github-webhook"):
         return None
     ref = receipt.get("ref")
     if (not isinstance(ref, dict) or set(ref) != {"repo", "number"} or
@@ -181,6 +182,7 @@ def main():
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--codex-home", required=True, type=Path)
+    parser.add_argument("--allowlist-file", required=True, type=Path)
     parser.add_argument("--session", required=True, help="explicit Codex session UUID")
     parser.add_argument("--confirm-restricted-thread", action="store_true",
                         help="confirm the thread requires human approval for writes and commands")
@@ -188,6 +190,12 @@ def main():
     parser.add_argument("--initialize-state", action="store_true",
                         help="enroll once at the current receipt without queueing")
     args = parser.parse_args()
+    try:
+        global ALLOWED_SENDERS
+        ALLOWED_SENDERS = frozenset(load_allowlist(args.allowlist_file)["senders"])
+    except AllowlistError as exc:
+        print(f"crew-bus wake stopped: {exc}", file=sys.stderr)
+        return 75
     if args.initialize_state:
         try:
             initialize_state(args.db, args.state, args.consumer, args.repo, args.session,

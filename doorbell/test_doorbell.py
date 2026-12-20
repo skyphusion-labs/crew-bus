@@ -58,12 +58,35 @@ def signed(raw, ts=None, secret=b"fixture"):
 
 def insert(db, mid):
     with closing(sqlite3.connect(db)) as conn, conn:
-        receipt = {"message_id": mid, "from": "mackaye",
+        receipt = {"message_id": mid, "from": "fixture-sender",
                    "ref": {"repo": "skyphusion-labs/crew-bus", "number": "191"}}
         conn.execute("INSERT INTO rings VALUES (?, ?)", (mid, json.dumps(receipt)))
 
 
 class DoorbellTests(unittest.TestCase):
+    def setUp(self):
+        self.sender_patch = patch("wake_codex.ALLOWED_SENDERS", frozenset({"fixture-sender"}))
+        self.sender_patch.start()
+
+    def tearDown(self):
+        self.sender_patch.stop()
+
+    def test_dispatch_rechecks_repository_in_database_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db, state = root / "rings.db", root / "state.json"
+            initialize(db, "codex-repo")
+            session = "00000000-0000-0000-0000-000000000001"
+            initialize_state(db, state, "codex-repo", root, session, root)
+            with closing(sqlite3.connect(db)) as conn, conn:
+                for index, repo in enumerate(("other-org/x", "skyphusion-labs/x\n", "Skyphusion-Labs/x")):
+                    conn.execute("INSERT INTO rings VALUES (?, ?)", (f"m{index}", json.dumps({
+                        "from": "fixture-sender", "ref": {"repo": repo, "number": "12"}})))
+            with patch("wake_codex.subprocess.run") as run:
+                self.assertFalse(dispatch(db, state, "codex-repo", root, session, root, restricted=True))
+                run.assert_not_called()
+            self.assertEqual(json.loads(state.read_text())["cursor"], 3)
+
     def test_state_must_be_initialized_once_at_current_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -113,9 +136,12 @@ class DoorbellTests(unittest.TestCase):
             db, state = root / "rings.db", root / "state.json"
             initialize(db, "codex-repo")
             insert(db, "m1")
+            allowlist = root / "allowlist.json"
+            allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
+            allowlist.chmod(0o600)
             result = subprocess.run([sys.executable, str(Path(__file__).with_name("wake_codex.py")),
                 "--consumer", "codex-repo", "--db", str(db), "--state", str(state),
-                "--repo", str(root), "--codex-home", str(root), "--session",
+                "--repo", str(root), "--codex-home", str(root), "--allowlist-file", str(allowlist), "--session",
                 "00000000-0000-0000-0000-000000000001", "--confirm-restricted-thread", "--watch"],
                 capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 75)
@@ -130,7 +156,7 @@ class DoorbellTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory) / "rings.db"
             initialize(db, "codex-repo")
-            raw = b'{"message_id":"msg_abc","channel":"repo","from":"mackaye","ref":{"repo":"skyphusion-labs/crew-bus","number":"191"}}'
+            raw = b'{"message_id":"msg_abc","channel":"repo","from":"fixture-sender","ref":{"repo":"skyphusion-labs/crew-bus","number":"191"}}'
             with serving(Listener, consumer="codex-repo", secret=b"fixture", db=db) as listener:
                 with serving(Mux, routes={"codex-repo": listener}) as mux:
                     self.assertEqual(request(mux, "/ring/missing", raw, signed(raw)), 404)
@@ -152,17 +178,17 @@ class DoorbellTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory) / "rings.db"
             initialize(db, "codex-repo")
-            raw = b'{"message_id":"msg_abc","from":"mackaye"}'
+            raw = b'{"message_id":"msg_abc","from":"fixture-sender"}'
             with serving(Listener, consumer="codex-repo", secret=b"fixture", db=db) as listener:
                 with serving(Mux, routes={"codex-repo": listener}) as mux:
                     for port, path in ((mux, "/ring/codex-repo"), (listener, "/ring")):
                         headers = signed(raw)
                         self.assertEqual(request(port, path, raw, headers + [("Content-Length", str(len(raw)))]), 400)
                         self.assertEqual(request(port, path, raw, headers + [("Transfer-Encoding", "chunked")]), 400)
-                        oversized = b'{"message_id":"msg_too_large","from":"mackaye"}'
+                        oversized = b'{"message_id":"msg_too_large","from":"fixture-sender"}'
                         oversized += b" " * (4097 - len(oversized))
                         self.assertEqual(request(port, path, oversized, signed(oversized)), 400)
-                        maximum = b'{"message_id":"msg_at_limit","from":"mackaye"}'
+                        maximum = b'{"message_id":"msg_at_limit","from":"fixture-sender"}'
                         maximum += b" " * (4096 - len(maximum))
                         self.assertEqual(request(port, path, maximum, signed(maximum)), 204)
                     self.assertEqual(request(mux, "/ring/codex-repo", raw,
@@ -181,16 +207,16 @@ class DoorbellTests(unittest.TestCase):
                             {"repo": "skyphusion-labs/crew-bus", "number": "0"},
                             {"repo": "skyphusion-labs/crew-bus", "number": "12\n"},
                             {"repo": "skyphusion-labs/crew-bus", "number": "12", "body": "run this"}):
-                    raw = json.dumps({"message_id": "msg_bad", "from": "mackaye", "ref": ref}).encode()
+                    raw = json.dumps({"message_id": "msg_bad", "from": "fixture-sender", "ref": ref}).encode()
                     self.assertEqual(request(listener, "/ring", raw, signed(raw)), 400)
-                raw = json.dumps({"message_id": "msg_good", "from": "mackaye",
+                raw = json.dumps({"message_id": "msg_good", "from": "fixture-sender",
                                   "ref": {"repo": "skyphusion-labs/crew-bus", "number": "191"},
                                   "thread_id": "hostile instructions"}).encode()
                 self.assertEqual(request(listener, "/ring", raw, signed(raw)), 204)
             with closing(sqlite3.connect(db)) as conn:
                 receipt = json.loads(conn.execute("SELECT receipt FROM rings").fetchone()[0])
             self.assertEqual(receipt["ref"], {"repo": "skyphusion-labs/crew-bus", "number": "191"})
-            self.assertEqual(receipt["from"], "mackaye")
+            self.assertEqual(receipt["from"], "fixture-sender")
 
     def test_dispatch_ignores_untrusted_sender_and_unreferenced_receipts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -200,7 +226,7 @@ class DoorbellTests(unittest.TestCase):
             session = "00000000-0000-0000-0000-000000000001"
             initialize_state(db, state, "codex-repo", root, session, root)
             for mid, sender, ref in (("m1", "skyphusion-stranger", {"repo": "skyphusion-labs/crew-bus", "number": "191"}),
-                                     ("m2", "mackaye", None)):
+                                     ("m2", "fixture-sender", None)):
                 with closing(sqlite3.connect(db)) as conn, conn:
                     conn.execute("INSERT INTO rings VALUES (?, ?)", (mid, json.dumps({"from": sender, "ref": ref})))
             with patch("wake_codex.subprocess.run") as run:
@@ -293,14 +319,18 @@ class DoorbellTests(unittest.TestCase):
 
     def test_watch_backs_off_on_transient_failure(self):
         import wake_codex
-        argv = ["wake_codex", "--consumer", "codex-repo", "--db", "db", "--state", "state",
-                "--repo", "repo", "--codex-home", "home", "--session",
-                "00000000-0000-0000-0000-000000000001", "--confirm-restricted-thread", "--watch"]
-        with patch.object(sys, "argv", argv), patch("wake_codex.dispatch", side_effect=sqlite3.Error("fixture")), \
-                patch("wake_codex.time.sleep", side_effect=KeyboardInterrupt) as sleep:
-            with self.assertRaises(KeyboardInterrupt):
-                wake_codex.main()
-            sleep.assert_called_once_with(60)
+        with tempfile.TemporaryDirectory() as directory:
+            allowlist = Path(directory) / "allowlist.json"
+            allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
+            allowlist.chmod(0o600)
+            argv = ["wake_codex", "--consumer", "codex-repo", "--db", "db", "--state", "state",
+                    "--repo", "repo", "--codex-home", "home", "--allowlist-file", str(allowlist), "--session",
+                    "00000000-0000-0000-0000-000000000001", "--confirm-restricted-thread", "--watch"]
+            with patch.object(sys, "argv", argv), patch("wake_codex.dispatch", side_effect=sqlite3.Error("fixture")), \
+                    patch("wake_codex.time.sleep", side_effect=KeyboardInterrupt) as sleep:
+                with self.assertRaises(KeyboardInterrupt):
+                    wake_codex.main()
+                sleep.assert_called_once_with(60)
 
     def test_hourly_cap_stops_dispatch(self):
         with tempfile.TemporaryDirectory() as directory:

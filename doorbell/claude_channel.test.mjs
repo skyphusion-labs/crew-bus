@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -12,8 +12,10 @@ test("Claude channel emits a wake hint for the selected consumer", async () => {
   const dir = await mkdtemp(join(tmpdir(), "crew-bus-channel-test-"));
   const db = join(dir, "rings.db");
   const cursor = join(dir, "cursor.json");
+  const allowlist = join(dir, "allowlist.json");
   const client = new Client({ name: "fixture", version: "1.0.0" });
   try {
+    await writeFile(allowlist, JSON.stringify({ actors: { 1: "fixture" }, senders: ["fixture-sender"] }), { mode: 0o600 });
     execFileSync("python3", ["-c", `
 import sys, sqlite3, json
 from contextlib import closing
@@ -25,7 +27,7 @@ with closing(sqlite3.connect(sys.argv[2])) as conn, conn:
         ("m1", {"consumer": "claude-test", "message_id": "m1", "channel": "private-text", "from": "stranger", "ref": {"repo": "skyphusion-labs/crew-bus", "number": "12"}}),
         ("bad", None),
         ("bad-id", {"consumer": "claude-test", "message_id": "bad" + chr(10)}),
-        ("m2", {"consumer": "claude-test", "message_id": "m2", "thread_id": "private-text", "from": "mackaye", "ref": {"repo": "skyphusion-labs/crew-bus", "number": "191"}})
+        ("m2", {"consumer": "claude-test", "message_id": "m2", "thread_id": "private-text", "from": "fixture-sender", "ref": {"repo": "skyphusion-labs/crew-bus", "number": "191"}})
     ]:
         conn.execute("INSERT INTO rings VALUES (?, ?)", (mid, json.dumps(receipt)))
 `, resolve("doorbell"), db], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
@@ -39,7 +41,7 @@ with closing(sqlite3.connect(sys.argv[2])) as conn, conn:
       });
     });
     await client.connect(new StdioClientTransport({ command: process.execPath,
-      args: [resolve("doorbell/claude_channel.mjs"), "--consumer", "claude-test", "--db", db, "--cursor", cursor],
+      args: [resolve("doorbell/claude_channel.mjs"), "--consumer", "claude-test", "--db", db, "--cursor", cursor, "--allowlist-file", allowlist],
       env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
     }));
     assert.equal(client.getInstructions(),
@@ -72,9 +74,10 @@ test("channel stops at the persisted hourly cap", async () => {
   const dir = await mkdtemp(join(tmpdir(), "crew-bus-cap-test-"));
   const db = join(dir, "rings.db");
   const cursor = join(dir, "cursor.json");
-  const { writeFile } = await import("node:fs/promises");
+  const allowlist = join(dir, "allowlist.json");
   const { spawn } = await import("node:child_process");
   try {
+    await writeFile(allowlist, JSON.stringify({ actors: { 1: "fixture" }, senders: ["fixture-sender"] }), { mode: 0o600 });
     execFileSync("python3", ["-c", `
 import sys, sqlite3, json
 from contextlib import closing
@@ -82,12 +85,12 @@ sys.path.insert(0, sys.argv[1])
 from doorbell import initialize
 initialize(sys.argv[2], "claude-test")
 with closing(sqlite3.connect(sys.argv[2])) as conn, conn:
-    conn.execute("INSERT INTO rings VALUES (?, ?)", ("m1", json.dumps({"consumer": "claude-test", "message_id": "m1", "from": "mackaye", "ref": {"repo": "skyphusion-labs/crew-bus", "number": "191"}})))
+    conn.execute("INSERT INTO rings VALUES (?, ?)", ("m1", json.dumps({"consumer": "claude-test", "message_id": "m1", "from": "fixture-sender", "ref": {"repo": "skyphusion-labs/crew-bus", "number": "191"}})))
 `, resolve("doorbell"), db], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
     await writeFile(cursor, JSON.stringify({ consumer: "claude-test", db, sequence: 0,
       attempts: Array(10).fill(Date.now() / 1000) }), { mode: 0o600 });
     const child = spawn(process.execPath, [resolve("doorbell/claude_channel.mjs"),
-      "--consumer", "claude-test", "--db", db, "--cursor", cursor],
+      "--consumer", "claude-test", "--db", db, "--cursor", cursor, "--allowlist-file", allowlist],
     { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
     let stderr = "";
     child.stderr.on("data", chunk => { stderr += chunk; });

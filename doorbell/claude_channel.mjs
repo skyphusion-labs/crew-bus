@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Claude Code starts this stdio MCP server for one explicitly selected consumer.
 import { execFile } from "node:child_process";
-import { closeSync, openSync, unlinkSync } from "node:fs";
+import { closeSync, openSync, unlinkSync, lstatSync, readFileSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -12,12 +12,27 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 const run = promisify(execFile);
 const { values } = parseArgs({ options: {
   consumer: { type: "string" }, db: { type: "string" }, cursor: { type: "string" },
+  "allowlist-file": { type: "string" },
 } });
 const validId = value => typeof value === "string" && value.length >= 1 && value.length <= 80 && !/[^a-zA-Z0-9_-]/.test(value);
-const allowedSenders = new Set(["mackaye", "strummer", "rollins", "joan", "ernst", "albini",
-  "codex-desktop", "claude-desktop", "github-webhook"]);
+function readSenders(path) {
+  if (!path || !isAbsolute(path)) throw new Error("Private allowlist path is required");
+  const info = lstatSync(path);
+  if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid() ||
+      (info.mode & 0o077) !== 0 || info.size < 1 || info.size > 8192)
+    throw new Error("Private allowlist is unsafe");
+  const data = JSON.parse(readFileSync(path, "utf8"));
+  if (!data || Object.keys(data).sort().join(",") !== "actors,senders" ||
+      !data.actors || typeof data.actors !== "object" || !Object.keys(data.actors).length ||
+      !Array.isArray(data.senders) || !data.senders.length ||
+      data.senders.some(s => typeof s !== "string" || !validId(s)) ||
+      new Set(data.senders).size !== data.senders.length)
+    throw new Error("Private allowlist is invalid");
+  return new Set(data.senders);
+}
+const allowedSenders = readSenders(values["allowlist-file"]);
 function checkedRef(receipt) {
-  if (!allowedSenders.has(receipt?.from)) return null;
+  if (!allowedSenders.has(receipt?.from) || receipt?.from === "github-webhook") return null;
   const ref = receipt?.ref;
   if (!ref || typeof ref !== "object" || Array.isArray(ref) ||
       Object.keys(ref).sort().join(",") !== "number,repo") return null;
