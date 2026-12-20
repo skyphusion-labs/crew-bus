@@ -37,6 +37,12 @@ database_id = "REPLACE_WITH_D1_ID"
 # binding = "DISCHORD_DOORBELL_VPC"
 # service_id = "REPLACE_WITH_DISCHORD_VPC_SERVICE_ID"
 #
+# fc#3016: the laptop doorbell mux. The VPC service is http only (http_port 9870, host 127.0.0.1)
+# behind a dedicated tunnel with no public hostname; deliverOne rings http://doorbell.local/...
+# [[vpc_services]]
+# binding = "LAPTOP_DOORBELL_VPC"
+# service_id = "REPLACE_WITH_LAPTOP_VPC_SERVICE_ID"
+#
 # RANCID_DOORBELL_VPC was the second stanza and is RETIRED (2026-07-28):
 # the box it named is gone. Note that the
 # PRODUCTION wrangler.toml is not this file and is not in git (see .gitignore; CI materializes it

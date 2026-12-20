@@ -54,6 +54,17 @@ describe("webhook registry (#26)", () => {
     ).rejects.toThrow(/auth_env must name a dedicated webhook Authorization secret/);
   });
 
+  it("rejects auth_env that names the laptop doorbell VPC binding (fc#3016)", async () => {
+    const db = makeFakeD1(freshState());
+    await expect(
+      setWebhook(db, "albini", {
+        url: "https://recv.example/hook",
+        secret: "fake",
+        auth_env: "LAPTOP_DOORBELL_VPC",
+      }),
+    ).rejects.toThrow(/auth_env must name a dedicated webhook Authorization secret/);
+  });
+
   it("registers, masks the secret in the view, and never exposes the value", async () => {
     const db = makeFakeD1(freshState());
     const view = await setWebhook(db, "albini", {
@@ -431,6 +442,24 @@ describe("webhook vpc target validation (#40)", () => {
     expect(internal!.vpc_binding).toBe(VPC_BINDING);
     expect(internal!.url).toBe("");
     expect(internal!.secret).toBe("vpc-sign-fake");
+  });
+
+  it("accepts the laptop doorbell binding and keeps the legacy one (fc#3016)", async () => {
+    const db = makeFakeD1(freshState());
+    const view = await setWebhook(db, "codex-desktop", {
+      vpc: { binding: "LAPTOP_DOORBELL_VPC" },
+      secret: "laptop-vpc-fake",
+    });
+    expect(view).toMatchObject({ target_kind: "vpc", vpc_binding: "LAPTOP_DOORBELL_VPC", url: null });
+    const legacy = await setWebhook(db, "mackaye", { vpc: { binding: "DISCHORD_DOORBELL_VPC" }, secret: "legacy-fake" });
+    expect(legacy).toMatchObject({ vpc_binding: "DISCHORD_DOORBELL_VPC" });
+  });
+
+  it("still rejects a near-miss of the laptop binding name", async () => {
+    const db = makeFakeD1(freshState());
+    await expect(
+      setWebhook(db, "codex-desktop", { vpc: { binding: "LAPTOP_DOORBELL_VPC2" }, secret: "fake" }),
+    ).rejects.toThrow(/unknown vpc binding/);
   });
 
   it("rejects an unknown (non-allowlisted) vpc binding", async () => {
