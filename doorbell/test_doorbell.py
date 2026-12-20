@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import os
 import socket
 import sys
 import sqlite3
@@ -19,6 +20,14 @@ from doorbell import Handler, Listener, Mux, initialize, routes
 from wake_codex import (MAX_PER_HOUR, PendingReview, RateLimit, RESUME_WARNING,
                         StateError, ThreadPolicyError, dispatch, initialize_state, wake_prompt,
                         verify_thread_policy)
+
+
+def trusted_executable_tempdir():
+    for parent in (Path(tempfile.gettempdir()), Path.home()):
+        if all(part.stat().st_uid in (0, os.getuid()) and not part.stat().st_mode & 0o022
+               for part in (parent, *parent.parents)):
+            return tempfile.TemporaryDirectory(dir=parent)
+    raise RuntimeError("no trusted fixture directory")
 
 
 @contextmanager
@@ -170,7 +179,7 @@ class DoorbellTests(unittest.TestCase):
                 run.assert_not_called()
 
     def test_missing_state_stops_watch_with_exit_75(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with trusted_executable_tempdir() as directory:
             root = Path(directory)
             db, state = root / "rings.db", root / "state.json"
             initialize(db, "codex-repo")
@@ -190,7 +199,7 @@ class DoorbellTests(unittest.TestCase):
             self.assertIn("wake state is missing or invalid", result.stderr)
             self.assertFalse(state.exists())
     def test_wake_cli_requires_absolute_regular_executable(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with trusted_executable_tempdir() as directory:
             root = Path(directory)
             executable = root / "codex"
             executable.write_text("#!/bin/sh\nexit 0\n")
@@ -406,7 +415,7 @@ class DoorbellTests(unittest.TestCase):
 
     def test_watch_backs_off_on_transient_failure(self):
         import wake_codex
-        with tempfile.TemporaryDirectory() as directory:
+        with trusted_executable_tempdir() as directory:
             allowlist = Path(directory) / "allowlist.json"
             allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
             allowlist.chmod(0o600)
