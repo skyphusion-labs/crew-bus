@@ -215,6 +215,22 @@ class DoorbellTests(unittest.TestCase):
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 2)
             self.assertNotIn("absolute regular file", result.stderr)
+            loose = root / "loose"
+            loose.mkdir(mode=0o700)
+            loose.chmod(0o770)
+            loose_bin = loose / "codex"
+            loose_bin.write_text("#!/bin/sh\nexit 0\n")
+            loose_bin.chmod(0o700)
+            result = subprocess.run(args + ["--codex-bin", str(loose_bin)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("writable by another account", result.stderr)
+            loose.chmod(0o700)
+            loose_bin.chmod(0o770)
+            result = subprocess.run(args + ["--codex-bin", str(loose_bin)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("writable by another account", result.stderr)
 
     def test_routes_reject_shared_ports(self):
         with self.assertRaises(ValueError):

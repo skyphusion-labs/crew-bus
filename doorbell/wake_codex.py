@@ -228,6 +228,10 @@ def main():
     if (not args.codex_bin.is_absolute() or args.codex_bin.is_symlink() or
             not args.codex_bin.is_file() or not os.access(args.codex_bin, os.X_OK)):
         parser.error("--codex-bin must name an absolute regular file, not a PATH lookup or symlink")
+    for part in (args.codex_bin, *args.codex_bin.parents):
+        info = part.stat()
+        if info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
+            parser.error("--codex-bin or an ancestor is writable by another account")
     if args.initialize_state:
         try:
             initialize_state(args.db, args.state, args.consumer, args.repo, args.session,
