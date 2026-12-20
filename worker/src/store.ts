@@ -1108,6 +1108,9 @@ async function deliverOne(
     /^skyphusion-labs\/[a-z0-9._-]{1,100}$/.exec(repo)?.[0] === repo;
   const validNumber = typeof number === "string" &&
     /^[1-9][0-9]{0,6}$/.exec(number)?.[0] === number;
+  const eventActor = message.from === "github-webhook" ? message.refs?.event_actor : undefined;
+  const validEventActor = eventActor && Number.isSafeInteger(eventActor.id) && eventActor.id > 0 &&
+    typeof eventActor.login === "string" && /^[A-Za-z0-9-]{1,100}$/.exec(eventActor.login)?.[0] === eventActor.login;
   const rawBody = JSON.stringify({
     message_id: message.id,
     channel: message.channel,
@@ -1115,6 +1118,7 @@ async function deliverOne(
     sent_at: message.created_at,
     from: message.from,
     ...(validRepo && validNumber ? { ref: { repo, number } } : {}),
+    ...(validEventActor ? { event_actor: eventActor } : {}),
   });
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = `sha256=${await hmacSha256Hex(ep.secret, `${timestamp}.${rawBody}`)}`;

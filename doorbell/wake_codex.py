@@ -12,15 +12,18 @@ import sqlite3
 import subprocess
 import sys
 import time
+import tomllib
 import uuid
 
 from doorbell import name
 from allowlist import AllowlistError, load_allowlist
+from github_pointer import GitHubCheckError, inspect_item
 
 MIN_INTERVAL = 60
 MAX_PER_HOUR = 10
 MAX_REFS = 5
 ALLOWED_SENDERS = frozenset()
+ALLOWED_ACTORS = {}
 REPO = re.compile(r"skyphusion-labs/[a-z0-9._-]{1,100}\Z")
 NUMBER = re.compile(r"[1-9][0-9]{0,6}\Z")
 RESUME_WARNING = "Warning: message was queued, but could not resume thread "
@@ -84,9 +87,14 @@ def load_state(state, identity):
 
 
 def checked_ref(receipt):
-    if (not isinstance(receipt, dict) or receipt.get("from") not in ALLOWED_SENDERS or
-            receipt.get("from") == "github-webhook"):
+    if not isinstance(receipt, dict) or receipt.get("from") not in ALLOWED_SENDERS:
         return None
+    if receipt.get("from") == "github-webhook":
+        event_actor = receipt.get("event_actor")
+        if (not isinstance(event_actor, dict) or set(event_actor) != {"id", "login"} or
+                type(event_actor["id"]) is not int or
+                ALLOWED_ACTORS.get(str(event_actor["id"])) != event_actor["login"]):
+            return None
     ref = receipt.get("ref")
     if (not isinstance(ref, dict) or set(ref) != {"repo", "number"} or
             not isinstance(ref["repo"], str) or not REPO.fullmatch(ref["repo"]) or
@@ -106,6 +114,37 @@ def wake_prompt(consumer, refs):
 
 class ThreadPolicyError(RuntimeError):
     pass
+
+
+def verify_home_config(codex_home, repo, template):
+    """Repeat the restricted config check when the unattended dispatcher starts."""
+    try:
+        home = codex_home.resolve(strict=True)
+        repo = repo.resolve(strict=True)
+        template = template.resolve(strict=True)
+        config = home / "config.toml"
+        if (home == (Path.home() / ".codex").resolve() or
+                not home.is_dir() or config.is_symlink() or not config.is_file() or
+                not template.is_file()):
+            raise ThreadPolicyError("dedicated restricted home is unavailable")
+        for path in (home, config, template):
+            info = path.stat()
+            if info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise ThreadPolicyError("restricted home is writable by another account")
+        with config.open("rb") as stream:
+            actual = tomllib.load(stream)
+        with template.open("rb") as stream:
+            expected = tomllib.load(stream)
+        if actual != expected:
+            raise ThreadPolicyError("restricted home config changed")
+        for path in (repo, *repo.parents):
+            if path == Path.home():
+                break
+            if (path / ".codex" / "config.toml").exists():
+                raise ThreadPolicyError("repository config can override wake")
+        return True
+    except (OSError, ValueError, UnicodeError, tomllib.TOMLDecodeError) as exc:
+        raise ThreadPolicyError("restricted home could not be verified") from exc
 
 
 def verify_thread_policy(codex_home, session):
@@ -144,7 +183,8 @@ def save_state(path, value):
     temporary.replace(path)
 
 
-def dispatch(db, state, consumer, repo, session, codex_home, executable="codex", *, now=None):
+def dispatch(db, state, consumer, repo, session, codex_home, executable="codex", *,
+             authorize_ref, now=None):
     """Reserve each attempt before invoking Codex. Ambiguous outcomes need review."""
     identity = state_identity(db, consumer, repo, session, codex_home)
     session = identity[3]
@@ -181,6 +221,11 @@ def dispatch(db, state, consumer, repo, session, codex_home, executable="codex",
             raise RateLimit("hourly wake cap reached; stop and inspect the event source")
         if attempts and now - max(attempts) < MIN_INTERVAL:
             return False
+        refs = [ref for ref in refs if authorize_ref(*ref.rsplit("#", 1))]
+        if not refs:
+            saved["cursor"] = last
+            save_state(state, saved)
+            return False
         verify_thread_policy(codex_home, session)
         saved["attempts"] = attempts + [now]
         saved["pending"] = last
@@ -214,14 +259,20 @@ def main():
     parser.add_argument("--allowlist-file", required=True, type=Path)
     parser.add_argument("--codex-bin", required=True, type=Path,
                         help="absolute, resolved Codex executable path")
+    parser.add_argument("--github-token-file", required=True, type=Path,
+                        help="private read-only GitHub token file")
+    parser.add_argument("--home-template", type=Path,
+                        help="private restricted config template for unattended wake")
     parser.add_argument("--session", required=True, help="explicit Codex session UUID")
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--initialize-state", action="store_true",
                         help="enroll once at the current receipt without queueing")
     args = parser.parse_args()
     try:
-        global ALLOWED_SENDERS
-        ALLOWED_SENDERS = frozenset(load_allowlist(args.allowlist_file)["senders"])
+        global ALLOWED_SENDERS, ALLOWED_ACTORS
+        allowlist = load_allowlist(args.allowlist_file)
+        ALLOWED_SENDERS = frozenset(allowlist["senders"])
+        ALLOWED_ACTORS = allowlist["actors"]
     except AllowlistError as exc:
         print(f"crew-bus wake stopped: {exc}", file=sys.stderr)
         return 75
@@ -240,13 +291,24 @@ def main():
             print(f"crew-bus wake state initialization refused: {type(exc).__name__}", file=sys.stderr)
             return 75
         return 0
+    if args.watch:
+        try:
+            if args.home_template is None:
+                raise ThreadPolicyError("restricted home template is required")
+            verify_home_config(args.codex_home, args.repo, args.home_template)
+        except ThreadPolicyError as exc:
+            print(f"crew-bus wake stopped: {exc}", file=sys.stderr)
+            return 75
     delay = 2
     while True:
         try:
             dispatch(args.db, args.state, args.consumer, args.repo, args.session, args.codex_home,
-                     executable=str(args.codex_bin))
+                     executable=str(args.codex_bin),
+                     authorize_ref=lambda repo, number: inspect_item(
+                         repo, number, args.github_token_file, ALLOWED_ACTORS) is not None)
             delay = 2
-        except (RateLimit, PendingReview, StateError, ThreadPolicyError, BlockingIOError) as exc:
+        except (RateLimit, PendingReview, StateError, ThreadPolicyError,
+                GitHubCheckError, BlockingIOError) as exc:
             print(f"crew-bus wake stopped: {exc}", file=sys.stderr)
             return 75
         except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:

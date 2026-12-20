@@ -21,6 +21,7 @@ function routes(raw: unknown): Route[] {
 interface EventRow {
   delivery_id: string; repository: string; pr: number; event: string; action: string;
   commit_sha: string | null; url: string; received_at: string; conclusion: string | null;
+  actor: string | null; actor_id: number | null;
 }
 
 async function configFingerprint(env: Env): Promise<string> {
@@ -85,7 +86,11 @@ export async function routeGithubEvent(env: Env, delivery: string): Promise<void
     : "github_" + delivery;
   const body = `GitHub event ${row.event} / ${row.action}${row.conclusion ? ` (${row.conclusion})` : ""} for ${row.repository} PR ${row.pr}. Refresh GitHub state before acting. ${row.url}` +
     (row.commit_sha ? ` Event commit: ${row.commit_sha}.` : "");
-  const refs = JSON.stringify({ repo: row.repository, pr: String(row.pr) });
+  const eventActor = row.actor && /^[A-Za-z0-9-]{1,100}$/.test(row.actor) &&
+    Number.isSafeInteger(row.actor_id) && row.actor_id! > 0
+    ? { id: row.actor_id, login: row.actor } : undefined;
+  const refs = JSON.stringify({ repo: row.repository, pr: String(row.pr),
+    ...(eventActor ? { event_actor: eventActor } : {}) });
   const batch = await env.DB.batch([
     env.DB.prepare(`INSERT INTO messages
       (id, channel, thread_id, from_consumer, to_json, type, priority, body, refs_json, requires_ack, ack_of, created_at)

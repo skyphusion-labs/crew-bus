@@ -150,10 +150,18 @@ class Listener(Handler):
                     not isinstance(ref["repo"], str) or not REPO.fullmatch(ref["repo"]) or
                     not isinstance(ref["number"], str) or not NUMBER.fullmatch(ref["number"])):
                 raise ValueError("ref")
+            event_actor = payload.get("event_actor")
+            if event_actor is not None and (
+                    sender != "github-webhook" or not isinstance(event_actor, dict) or
+                    set(event_actor) != {"id", "login"} or
+                    type(event_actor["id"]) is not int or not 0 < event_actor["id"] <= 9007199254740991 or
+                    not isinstance(event_actor["login"], str) or
+                    not re.fullmatch(r"[A-Za-z0-9-]{1,100}", event_actor["login"])):
+                raise ValueError("event_actor")
             receipt = json.dumps({"consumer": self.server.consumer,
                                   "received_at": int(time.time()),
                                   **{key: payload.get(key) for key in ("message_id", "channel", "thread_id", "sent_at")},
-                                  "from": sender, "ref": ref})
+                                  "from": sender, "ref": ref, "event_actor": event_actor})
         except (ValueError, UnicodeError):
             return self.reply(400)
         try:

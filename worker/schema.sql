@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS claims (
   created_at TEXT NOT NULL
 );
 
--- GitHub inbound events. Existing databases apply migrations 0002 to 0004.
+-- GitHub inbound events. Existing databases apply migrations 0002 to 0005.
 CREATE TABLE IF NOT EXISTS github_events (
   delivery_id TEXT PRIMARY KEY,
   body_sha256 TEXT NOT NULL UNIQUE,
@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS github_events (
   event TEXT NOT NULL,
   action TEXT NOT NULL,
   actor TEXT,
+  actor_id INTEGER,
   commit_sha TEXT,
   url TEXT NOT NULL,
   received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
