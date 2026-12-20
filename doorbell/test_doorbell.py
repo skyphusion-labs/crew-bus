@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from doorbell import Handler, Listener, Mux, initialize, routes
 from wake_codex import (MAX_PER_HOUR, PendingReview, RateLimit, RESUME_WARNING,
-                        dispatch, wake_prompt)
+                        StateError, dispatch, initialize_state, wake_prompt)
 
 
 @contextmanager
@@ -62,6 +62,64 @@ def insert(db, mid):
 
 
 class DoorbellTests(unittest.TestCase):
+    def test_state_must_be_initialized_once_at_current_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db, state = root / "rings.db", root / "state.json"
+            initialize(db, "codex-repo")
+            for mid in ("m1", "m2", "m3"):
+                insert(db, mid)
+            session = "00000000-0000-0000-0000-000000000001"
+            initialize_state(db, state, "codex-repo", root, session, root)
+            self.assertEqual(json.loads(state.read_text())["cursor"], 3)
+            with self.assertRaises(StateError):
+                initialize_state(db, state, "codex-repo", root, session, root)
+            with patch("wake_codex.subprocess.run") as run:
+                self.assertFalse(dispatch(db, state, "codex-repo", root, session, root,
+                                          restricted=True, now=100))
+                run.assert_not_called()
+                insert(db, "m4")
+                run.return_value = subprocess.CompletedProcess([], 0, "", "")
+                self.assertTrue(dispatch(db, state, "codex-repo", root, session, root,
+                                         restricted=True, now=100))
+                run.assert_called_once()
+
+    def test_missing_state_cannot_reset_attempts_or_pending(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db, state = root / "rings.db", root / "state.json"
+            initialize(db, "codex-repo")
+            session = "00000000-0000-0000-0000-000000000001"
+            initialize_state(db, state, "codex-repo", root, session, root)
+            insert(db, "m1")
+            identity = json.loads(state.read_text())["identity"]
+            with patch("wake_codex.subprocess.run") as run:
+                for saved in ({"identity": identity, "cursor": 0,
+                               "attempts": [100] * MAX_PER_HOUR},
+                              {"identity": identity, "cursor": 0,
+                               "attempts": [100], "pending": 1}):
+                    state.write_text(json.dumps(saved))
+                    state.unlink()
+                    with self.assertRaises(StateError):
+                        dispatch(db, state, "codex-repo", root, session, root,
+                                 restricted=True, now=200)
+                run.assert_not_called()
+
+    def test_missing_state_stops_watch_with_exit_75(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db, state = root / "rings.db", root / "state.json"
+            initialize(db, "codex-repo")
+            insert(db, "m1")
+            result = subprocess.run([sys.executable, str(Path(__file__).with_name("wake_codex.py")),
+                "--consumer", "codex-repo", "--db", str(db), "--state", str(state),
+                "--repo", str(root), "--codex-home", str(root), "--session",
+                "00000000-0000-0000-0000-000000000001", "--confirm-restricted-thread", "--watch"],
+                capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 75)
+            self.assertIn("wake state is missing or invalid", result.stderr)
+            self.assertFalse(state.exists())
+
     def test_routes_reject_shared_ports(self):
         with self.assertRaises(ValueError):
             routes({"consumers": {"one": 1234, "two": 1234}})
@@ -130,8 +188,9 @@ class DoorbellTests(unittest.TestCase):
             root = Path(directory)
             db, state = root / "rings.db", root / "state.json"
             initialize(db, "codex-repo")
-            insert(db, "m1")
             session = "00000000-0000-0000-0000-000000000001"
+            initialize_state(db, state, "codex-repo", root, session, root)
+            insert(db, "m1")
             with self.assertRaises(ValueError):
                 dispatch(db, state, "codex-repo", root, session, root)
             with patch("wake_codex.subprocess.run") as run:
@@ -145,7 +204,7 @@ class DoorbellTests(unittest.TestCase):
                 self.assertEqual(run.call_count, 2)
                 self.assertEqual(run.call_args.args[0][:4], ["codex", "queue", "--thread", session])
                 self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "HOME", "CODEX_HOME"})
-            with self.assertRaises(ValueError):
+            with self.assertRaises(StateError):
                 dispatch(db, state, "codex-repo", root, "00000000-0000-0000-0000-000000000002", root, restricted=True)
 
     def test_uncertain_queue_and_warning_do_not_repeat(self):
@@ -153,8 +212,9 @@ class DoorbellTests(unittest.TestCase):
             root = Path(directory)
             db, state = root / "rings.db", root / "state.json"
             initialize(db, "codex-repo")
-            insert(db, "m1")
             session = "00000000-0000-0000-0000-000000000001"
+            initialize_state(db, state, "codex-repo", root, session, root)
+            insert(db, "m1")
             with patch("wake_codex.subprocess.run") as run:
                 run.return_value = subprocess.CompletedProcess([], 1, "", "")
                 with self.assertRaises(subprocess.CalledProcessError):
@@ -162,7 +222,10 @@ class DoorbellTests(unittest.TestCase):
                 with self.assertRaises(PendingReview):
                     dispatch(db, state, "codex-repo", root, session, root, restricted=True, now=200)
                 self.assertEqual(run.call_count, 1)
-            state.unlink()
+            db, state = root / "warning-rings.db", root / "warning-state.json"
+            initialize(db, "codex-repo")
+            initialize_state(db, state, "codex-repo", root, session, root)
+            insert(db, "m2")
             with patch("wake_codex.subprocess.run") as run:
                 run.return_value = subprocess.CompletedProcess([], 0, "queued", RESUME_WARNING + session)
                 with self.assertRaises(RuntimeError):

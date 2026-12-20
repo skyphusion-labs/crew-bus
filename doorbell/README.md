@@ -59,6 +59,14 @@ crew-bus MCP identity and restricted permissions. Use the UUID of the intended
 session. The dispatcher uses `codex queue --thread UUID --resume`. It never uses the most recent session as a fallback.
 It passes a fixed prompt and does not execute notification content.
 
+Initialize its state once after the listener has created the receipt database.
+Initialization records the current receipt position and does not queue a wake
+for older rings. Use the same consumer, paths and session UUID for both commands.
+
+```sh
+python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --session 00000000-0000-0000-0000-000000000001 --initialize-state
+```
+
 ```sh
 python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --session 00000000-0000-0000-0000-000000000001 --confirm-restricted-thread --watch
 ```
@@ -74,6 +82,10 @@ Without `--watch`, the command checks once. Receipts are coalesced for at least
 60 seconds between wakes. The dispatcher stops at 10 attempts per rolling hour.
 The attempt history is stored with the cursor. Do not run under an automatic
 restart supervisor without backoff and operator review of a stopped job.
+If the state file is missing, invalid or belongs to another dispatcher, wake
+mode stops with exit 75. Never delete the state file to clear a stop: that
+would discard the hourly attempt history and any uncertain pending attempt.
+Inspect the target thread and receipts before a controlled state repair.
 
 A queue attempt is recorded before calling Codex. If the command fails or
 times out, the outcome can be uncertain. Watch mode logs and backs off, and
