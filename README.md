@@ -121,3 +121,7 @@ Release checklist (npm publish, Worker deploy, secret scan): [docs/PUBLIC-RELEAS
 ## License
 
 AGPL-3.0-only -- see [LICENSE](./LICENSE).
+
+## Local doorbells
+
+See [local doorbells](doorbell/README.md) for per-consumer routing, receipts and the optional Codex CLI dispatcher.
