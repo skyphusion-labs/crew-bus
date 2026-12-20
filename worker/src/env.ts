@@ -11,7 +11,10 @@
 // RANCID_DOORBELL_VPC retired 2026-07-28: the per-box mux it named is
 // gone and nothing listens there, so there is no listener to ring. The allowlist is the thing that stops a webhook row naming a binding the
 // Worker cannot route, so a retired box has to come OFF it.
-export const VPC_DOORBELL_BINDINGS = ["DISCHORD_DOORBELL_VPC"] as const;
+//
+// LAPTOP_DOORBELL_VPC (fc#3016): the laptop doorbell mux behind a dedicated tunnel and VPC service.
+// DISCHORD_DOORBELL_VPC stays listed until its retirement lands (crew-bus#183).
+export const VPC_DOORBELL_BINDINGS = ["DISCHORD_DOORBELL_VPC", "LAPTOP_DOORBELL_VPC"] as const;
 export type VpcDoorbellBinding = (typeof VPC_DOORBELL_BINDINGS)[number];
 export function isVpcDoorbellBinding(name: string): name is VpcDoorbellBinding {
   return (VPC_DOORBELL_BINDINGS as readonly string[]).includes(name);
@@ -29,6 +32,7 @@ export interface Env {
   // #40 doorbell VPC muxes (optional until provisioned). Keep this list in sync
   // with VPC_DOORBELL_BINDINGS above and wrangler.toml [[vpc_services]].
   DISCHORD_DOORBELL_VPC?: Fetcher;
+  LAPTOP_DOORBELL_VPC?: Fetcher;
   /** Comma-separated `consumer=token` entries. wrangler secret put MCP_TOKEN */
   MCP_TOKEN?: string;
   /**
