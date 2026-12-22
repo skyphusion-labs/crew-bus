@@ -1,10 +1,14 @@
+import contextlib
+import io
+import os
 import tempfile
 import unittest
 import sys
 from pathlib import Path
 from unittest.mock import patch
 
-from github_pointer import GitHubCheckError, QUERY, inspect_item, read_token
+import allowlist
+from github_pointer import GitHubCheckError, QUERY, allowed_actor, inspect_item, read_token
 import wake_codex
 
 ACTORS = {"1": "fixture-one", "2": "fixture-two"}
@@ -51,7 +55,8 @@ class GitHubPointerTests(unittest.TestCase):
         for result in ({"data": {"repository": None}},
                        {"data": {"repository": {"nameWithOwner": "skyphusion-labs/fixture",
                                                    "issueOrPullRequest": None}}},
-                       {"errors": [{"extensions": {"type": "NOT_FOUND"}}]},
+                       {"data": {"repository": None},
+                        "errors": [{"type": "NOT_FOUND", "path": ["repository"]}]},
                        document(kind="Commit")):
             with self.subTest(result=result):
                 self.assertIsNone(self.inspect(result))
@@ -60,14 +65,80 @@ class GitHubPointerTests(unittest.TestCase):
         self.assertIsNone(self.inspect(wrong))
 
     def test_measurement_errors_stop(self):
-        for result in ({"errors": [{"extensions": {"type": "FORBIDDEN"}}]},
-                       {"errors": [{"extensions": {"type": "RATE_LIMITED"}}]},
+        for result in ({"errors": [{"type": "FORBIDDEN"}]},
+                       {"errors": [{"type": "RATE_LIMITED"}]},
+                       {"errors": [{"type": "NOT_FOUND"}, {"type": "FORBIDDEN"}]},
+                       {"errors": "NOT_FOUND"},
                        {"data": []}, {}, []):
             with self.subTest(result=result), self.assertRaises(GitHubCheckError):
                 self.inspect(result)
         with self.assertRaises(GitHubCheckError):
             inspect_item("skyphusion-labs/fixture", "191", self.token_file, ACTORS,
                          transport=lambda *_: (_ for _ in ()).throw(TimeoutError()))
+
+    def test_actor_needs_a_listed_id_and_a_string_login(self):
+        roster = {"1": "fixture-one", "3": None, "4": "", "5": 7}
+        self.assertTrue(allowed_actor(actor(), roster))
+        loginless = {"__typename": "User", "databaseId": 999}
+        for user in (actor(None, 999), loginless, actor("fixture-one", 999), actor(None, 3),
+                     actor("", 4), actor(7, 5), actor("fixture-one", "1")):
+            with self.subTest(user=user):
+                self.assertFalse(allowed_actor(user, roster))
+
+    def test_listed_id_with_another_login_is_refused(self):
+        self.assertFalse(allowed_actor(actor("fixture-two", 1), ACTORS))
+        self.assertIsNone(self.inspect(document(author=actor("renamed", 1))))
+        self.assertIsNone(self.inspect(document(editor=actor("fixture-two", 1))))
+
+    def test_every_skip_logs_one_fixed_code(self):
+        other = document()
+        other["data"]["repository"]["nameWithOwner"] = "skyphusion-labs/other"
+        for code, result in (("item-not-visible", {"data": {"repository": None}}),
+                             ("item-not-visible", {"errors": [{"type": "NOT_FOUND"}]}),
+                             ("item-mismatch", other),
+                             ("item-mismatch", document(kind="Commit")),
+                             ("actor-not-listed", document(author=actor("outsider", 3)))):
+            stderr = io.StringIO()
+            with self.subTest(code=code), contextlib.redirect_stderr(stderr):
+                self.assertIsNone(self.inspect(result))
+                self.assertEqual(stderr.getvalue(), f"crew-bus wake skip: {code}\n")
+
+    def test_private_readers_refuse_a_symlink(self):
+        link = Path(self.directory.name) / "token-link"
+        link.symlink_to(self.token_file)
+        with self.assertRaises(GitHubCheckError):
+            read_token(link)
+        roster = Path(self.directory.name) / "allowlist.json"
+        roster.write_text('{"actors":{"1":"fixture"},"senders":["fixture"]}')
+        roster.chmod(0o600)
+        self.assertTrue(allowlist.load_allowlist(roster))
+        roster_link = Path(self.directory.name) / "allowlist-link.json"
+        roster_link.symlink_to(roster)
+        with self.assertRaises(allowlist.AllowlistError):
+            allowlist.load_allowlist(roster_link)
+
+    def test_private_readers_check_the_open_descriptor(self):
+        """A safe file put at the path after the open must not vouch for the opened one."""
+        real_open = os.open
+        root = Path(self.directory.name)
+        for target, content, read, error in (
+                (self.token_file, "fixture-token\n", read_token, GitHubCheckError),
+                (root / "allowlist.json", '{"actors":{"1":"fixture"},"senders":["fixture"]}',
+                 allowlist.load_allowlist, allowlist.AllowlistError)):
+            target.write_text(content)
+            target.chmod(0o644)
+            safe = root / "safe"
+            safe.write_text(content)
+            safe.chmod(0o600)
+
+            def swap(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                safe.replace(target)
+                return fd
+
+            with self.subTest(target=target.name), patch("allowlist.os.open", swap), \
+                    self.assertRaises(error):
+                read(target)
 
     def test_token_file_is_private(self):
         self.assertEqual(read_token(self.token_file), "fixture-token")

@@ -16,7 +16,7 @@ import tomllib
 import uuid
 
 from doorbell import name
-from allowlist import AllowlistError, load_allowlist
+from allowlist import AllowlistError, listed_actor, load_allowlist
 from github_pointer import GitHubCheckError, inspect_item
 
 MIN_INTERVAL = 60
@@ -92,8 +92,7 @@ def checked_ref(receipt):
     if receipt.get("from") == "github-webhook":
         event_actor = receipt.get("event_actor")
         if (not isinstance(event_actor, dict) or set(event_actor) != {"id", "login"} or
-                type(event_actor["id"]) is not int or
-                ALLOWED_ACTORS.get(str(event_actor["id"])) != event_actor["login"]):
+                not listed_actor(ALLOWED_ACTORS, event_actor["id"], event_actor["login"])):
             return None
     ref = receipt.get("ref")
     if (not isinstance(ref, dict) or set(ref) != {"repo", "number"} or
@@ -248,6 +247,13 @@ def dispatch(db, state, consumer, repo, session, codex_home, executable="codex",
         return True
 
 
+def pointer(value):
+    repo, separator, number = value.partition("#")
+    if not separator or not REPO.fullmatch(repo) or not NUMBER.fullmatch(number):
+        raise argparse.ArgumentTypeError("expected skyphusion-labs/<repo>#<number>")
+    return repo, number
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
@@ -262,7 +268,9 @@ def main():
     parser.add_argument("--github-token-file", required=True, type=Path,
                         help="private read-only GitHub token file")
     parser.add_argument("--home-template", type=Path,
-                        help="private restricted config template for unattended wake")
+                        help="private restricted config template; required to dispatch")
+    parser.add_argument("--self-check-item", type=pointer, metavar="OWNER/REPO#NUMBER",
+                        help="listed item that the token must confirm before the first dispatch")
     parser.add_argument("--session", required=True, help="explicit Codex session UUID")
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--initialize-state", action="store_true",
@@ -276,9 +284,10 @@ def main():
     except AllowlistError as exc:
         print(f"crew-bus wake stopped: {exc}", file=sys.stderr)
         return 75
-    if (not args.codex_bin.is_absolute() or args.codex_bin.is_symlink() or
-            not args.codex_bin.is_file() or not os.access(args.codex_bin, os.X_OK)):
-        parser.error("--codex-bin must name an absolute regular file, not a PATH lookup or symlink")
+    if (not args.codex_bin.is_file() or args.codex_bin != args.codex_bin.resolve() or
+            not os.access(args.codex_bin, os.X_OK)):
+        parser.error("--codex-bin must name an absolute regular file at its resolved path, "
+                     "not a PATH lookup or symlink")
     for part in (args.codex_bin, *args.codex_bin.parents):
         info = part.stat()
         if info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
@@ -291,17 +300,17 @@ def main():
             print(f"crew-bus wake state initialization refused: {type(exc).__name__}", file=sys.stderr)
             return 75
         return 0
-    if args.watch:
+    delay = 2
+    unchecked = args.self_check_item
+    while True:
         try:
             if args.home_template is None:
                 raise ThreadPolicyError("restricted home template is required")
             verify_home_config(args.codex_home, args.repo, args.home_template)
-        except ThreadPolicyError as exc:
-            print(f"crew-bus wake stopped: {exc}", file=sys.stderr)
-            return 75
-    delay = 2
-    while True:
-        try:
+            if unchecked:
+                if inspect_item(*unchecked, args.github_token_file, ALLOWED_ACTORS) is None:
+                    raise GitHubCheckError("self-check-failed")
+                unchecked = None
             dispatch(args.db, args.state, args.consumer, args.repo, args.session, args.codex_home,
                      executable=str(args.codex_bin),
                      authorize_ref=lambda repo, number: inspect_item(

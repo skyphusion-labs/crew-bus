@@ -1,11 +1,11 @@
 """Confirm a GitHub item through a fixed, read-only GraphQL projection."""
 import json
-import os
-from pathlib import Path
 import re
-import stat
+import sys
 import urllib.error
 import urllib.request
+
+from allowlist import listed_actor, read_private
 
 API = "https://api.github.com/graphql"
 REPO = re.compile(r"skyphusion-labs/([a-z0-9._-]{1,100})\Z")
@@ -39,14 +39,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def read_token(path):
     try:
-        path = Path(path)
-        if path.is_symlink() or not path.is_file():
-            raise GitHubCheckError("GitHub token file is missing or unsafe")
-        info = path.stat()
-        if (info.st_uid != os.getuid() or info.st_mode & 0o077 or
-                not stat.S_ISREG(info.st_mode) or info.st_size > 8192):
-            raise GitHubCheckError("GitHub token file is missing or unsafe")
-        token = path.read_text().strip()
+        raw = read_private(path)
+        token = raw.decode().strip() if raw else ""
         if not token or any(char.isspace() for char in token):
             raise GitHubCheckError("GitHub token file is missing or unsafe")
         return token
@@ -75,15 +69,19 @@ def graphql(payload, token):
 def allowed_actor(actor, actors):
     if not isinstance(actor, dict) or actor.get("__typename") != "User":
         return False
-    actor_id = actor.get("databaseId")
-    return type(actor_id) is int and actors.get(str(actor_id)) == actor.get("login")
+    return listed_actor(actors, actor.get("databaseId"), actor.get("login"))
+
+
+def skip(code):
+    """Report a skipped ring by a fixed code. No ring or GitHub text is logged."""
+    print(f"crew-bus wake skip: {code}", file=sys.stderr, flush=True)
 
 
 def inspect_item(repo, number, token_file, actors, transport=graphql):
     """Return a minimal pointer kind, or None when GitHub does not confirm it."""
     if (not isinstance(repo, str) or not (match := REPO.fullmatch(repo)) or
             not isinstance(number, str) or not NUMBER.fullmatch(number)):
-        return None
+        return skip("pointer-invalid")
     token = read_token(token_file)
     try:
         document = transport({"query": QUERY, "variables": {"name": match.group(1),
@@ -96,33 +94,32 @@ def inspect_item(repo, number, token_file, actors, transport=graphql):
         raise GitHubCheckError("GitHub API item check failed")
     errors = document.get("errors")
     if errors:
-        if (isinstance(errors, list) and errors and all(
-                isinstance(error, dict) and
-                isinstance(error.get("extensions"), dict) and
-                error["extensions"].get("type") == "NOT_FOUND" for error in errors)):
-            return None
+        if (isinstance(errors, list) and all(
+                isinstance(error, dict) and error.get("type") == "NOT_FOUND"
+                for error in errors)):
+            return skip("item-not-visible")
         raise GitHubCheckError("GitHub API item check failed")
     data = document.get("data")
     if not isinstance(data, dict):
         raise GitHubCheckError("GitHub API item check failed")
     repository = data.get("repository")
     if repository is None:
-        return None
+        return skip("item-not-visible")
     if not isinstance(repository, dict):
         raise GitHubCheckError("GitHub API item check failed")
     if repository.get("nameWithOwner") != repo:
-        return None
+        return skip("item-mismatch")
     item = repository.get("issueOrPullRequest")
     if item is None:
-        return None
+        return skip("item-not-visible")
     if not isinstance(item, dict):
         raise GitHubCheckError("GitHub API item check failed")
     if (item.get("__typename") not in ("Issue", "PullRequest") or
             item.get("number") != int(number) or
             not isinstance(item.get("repository"), dict) or
             item["repository"].get("nameWithOwner") != repo):
-        return None
+        return skip("item-mismatch")
     if not allowed_actor(item.get("author"), actors) or (item.get("editor") is not None and
                                                        not allowed_actor(item.get("editor"), actors)):
-        return None
+        return skip("actor-not-listed")
     return {"repo": repo, "number": number, "kind": item["__typename"]}
