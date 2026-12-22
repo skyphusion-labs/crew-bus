@@ -74,16 +74,16 @@ python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db -
 ```
 
 ```sh
-python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --session 00000000-0000-0000-0000-000000000001 --confirm-restricted-thread --watch
+python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --session 00000000-0000-0000-0000-000000000001 --watch
 ```
 
-The target thread's sandbox and approval policy are the actual control.
-Use only a thread that cannot write or run commands without a person
-approving. Verify those settings before starting and after any change.
-The confirmation flag records that operator check. The queue command cannot
-enforce or inspect the thread's permissions. A wake grants no approval or
-authority. It asks the lead to check a GitHub item only after the sender and
-reference pass local validation. A receipt without a checked pointer does not wake.
+The dispatcher reads the target thread's last saved turn context before every
+queue attempt. It requires a read-only sandbox, `on-request` approvals and the
+`user` reviewer. Missing, ambiguous, malformed or wider policy stops wake with
+exit 75. The queue command itself does not set the next turn's permissions.
+A wake grants no approval or authority. It asks the lead to check a GitHub item
+only after the sender and reference pass local validation. A receipt without a
+checked pointer does not wake.
 
 Without `--watch`, the command checks once. Receipts are coalesced for at least
 60 seconds between wakes. The dispatcher stops at 10 attempts per rolling hour.
