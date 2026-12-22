@@ -4,6 +4,7 @@ import argparse
 from contextlib import closing
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -25,6 +26,55 @@ class RateLimit(RuntimeError):
 
 class PendingReview(RuntimeError):
     pass
+
+
+class StateError(RuntimeError):
+    pass
+
+
+def state_identity(db, consumer, repo, session, codex_home):
+    session = str(uuid.UUID(session))
+    name(consumer)
+    if not db.is_file() or not repo.is_dir() or not codex_home.is_dir():
+        raise ValueError("database, repository and Codex home must exist")
+    return [consumer, str(db.resolve()), str(repo.resolve()), session, str(codex_home.resolve())]
+
+
+def latest_receipt(db, consumer):
+    with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        if conn.execute("SELECT consumer FROM identity").fetchone() != (consumer,):
+            raise ValueError("database belongs to another consumer")
+        return conn.execute("SELECT MAX(rowid) FROM rings").fetchone()[0] or 0
+
+
+def initialize_state(db, state, consumer, repo, session, codex_home):
+    """Enroll once at the current receipt. A missing enrolled state is never rebuilt by dispatch."""
+    identity = state_identity(db, consumer, repo, session, codex_home)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    with state.with_suffix(state.suffix + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if state.exists() or state.is_symlink():
+            raise StateError("state already exists; inspect it before changing enrollment")
+        save_state(state, {"identity": identity, "cursor": latest_receipt(db, consumer),
+                           "attempts": []})
+
+
+def load_state(state, identity):
+    if not state.is_file() or state.is_symlink():
+        raise StateError("wake state is missing or invalid; stop and inspect")
+    try:
+        saved = json.loads(state.read_text())
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise StateError("wake state is unreadable or invalid; stop and inspect") from exc
+    if (not isinstance(saved, dict) or saved.get("identity") != identity or
+            type(saved.get("cursor")) is not int or saved["cursor"] < 0 or
+            not isinstance(saved.get("attempts"), list) or
+            any(type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0
+                for stamp in saved["attempts"]) or
+            ("pending" in saved and
+             (type(saved["pending"]) is not int or saved["pending"] <= saved["cursor"]))):
+        raise StateError("wake state does not match this dispatcher; stop and inspect")
+    return saved
 
 
 def wake_prompt(consumer):
@@ -51,25 +101,16 @@ def dispatch(db, state, consumer, repo, session, codex_home, executable="codex",
     """Reserve each attempt before invoking Codex. Ambiguous outcomes need review."""
     if not restricted:
         raise ValueError("confirm the target thread requires human approval for writes and commands")
-    session = str(uuid.UUID(session))
-    name(consumer)
-    if not db.is_file() or not repo.is_dir() or not codex_home.is_dir():
-        raise ValueError("database, repository and Codex home must exist")
-    state.parent.mkdir(parents=True, exist_ok=True)
+    identity = state_identity(db, consumer, repo, session, codex_home)
+    session = identity[3]
+    if not state.is_file() or state.is_symlink():
+        raise StateError("wake state is missing or invalid; stop and inspect")
     with state.with_suffix(state.suffix + ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        identity = [consumer, str(db.resolve()), str(repo.resolve()), session, str(codex_home.resolve())]
-        saved = {"identity": identity, "cursor": 0, "attempts": []}
-        if state.exists():
-            saved = json.loads(state.read_text())
-            if saved.get("identity") != identity:
-                raise ValueError("state belongs to another dispatcher")
+        saved = load_state(state, identity)
         if saved.get("pending"):
             raise PendingReview("previous queue outcome is uncertain; inspect the target before clearing pending state")
-        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
-            if conn.execute("SELECT consumer FROM identity").fetchone() != (consumer,):
-                raise ValueError("database belongs to another consumer")
-            last = conn.execute("SELECT MAX(rowid) FROM rings").fetchone()[0] or 0
+        last = latest_receipt(db, consumer)
         if last <= saved["cursor"]:
             return False
         now = time.time() if now is None else now
@@ -111,7 +152,17 @@ def main():
     parser.add_argument("--confirm-restricted-thread", action="store_true",
                         help="confirm the thread requires human approval for writes and commands")
     parser.add_argument("--watch", action="store_true")
+    parser.add_argument("--initialize-state", action="store_true",
+                        help="enroll once at the current receipt without queueing")
     args = parser.parse_args()
+    if args.initialize_state:
+        try:
+            initialize_state(args.db, args.state, args.consumer, args.repo, args.session,
+                             args.codex_home)
+        except (OSError, ValueError, StateError, sqlite3.Error) as exc:
+            print(f"crew-bus wake state initialization refused: {type(exc).__name__}", file=sys.stderr)
+            return 75
+        return 0
     if not args.confirm_restricted_thread:
         parser.error("verify the target thread permissions and pass --confirm-restricted-thread")
     delay = 2
@@ -120,7 +171,7 @@ def main():
             dispatch(args.db, args.state, args.consumer, args.repo, args.session, args.codex_home,
                      restricted=True)
             delay = 2
-        except (RateLimit, BlockingIOError) as exc:
+        except (RateLimit, PendingReview, StateError, BlockingIOError) as exc:
             print(f"crew-bus wake stopped: {exc}", file=sys.stderr)
             return 75
         except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
