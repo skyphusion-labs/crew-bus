@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import os
 import socket
 import sys
 import sqlite3
@@ -19,6 +20,14 @@ from doorbell import Handler, Listener, Mux, initialize, routes
 from wake_codex import (MAX_PER_HOUR, PendingReview, RateLimit, RESUME_WARNING,
                         StateError, ThreadPolicyError, dispatch, initialize_state, wake_prompt,
                         verify_thread_policy)
+
+
+def trusted_executable_tempdir():
+    for parent in (Path(tempfile.gettempdir()), Path.home()):
+        if all(part.stat().st_uid in (0, os.getuid()) and not part.stat().st_mode & 0o022
+               for part in (parent, *parent.parents)):
+            return tempfile.TemporaryDirectory(dir=parent)
+    raise RuntimeError("no trusted fixture directory")
 
 
 @contextmanager
@@ -170,7 +179,7 @@ class DoorbellTests(unittest.TestCase):
                 run.assert_not_called()
 
     def test_missing_state_stops_watch_with_exit_75(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with trusted_executable_tempdir() as directory:
             root = Path(directory)
             db, state = root / "rings.db", root / "state.json"
             initialize(db, "codex-repo")
@@ -178,14 +187,59 @@ class DoorbellTests(unittest.TestCase):
             allowlist = root / "allowlist.json"
             allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
             allowlist.chmod(0o600)
+            codex_bin = root / "codex"
+            codex_bin.write_text("#!/bin/sh\nexit 0\n")
+            codex_bin.chmod(0o700)
             result = subprocess.run([sys.executable, str(Path(__file__).with_name("wake_codex.py")),
                 "--consumer", "codex-repo", "--db", str(db), "--state", str(state),
-                "--repo", str(root), "--codex-home", str(root), "--allowlist-file", str(allowlist), "--session",
+                "--repo", str(root), "--codex-home", str(root), "--allowlist-file", str(allowlist), "--codex-bin", str(codex_bin), "--session",
                 "00000000-0000-0000-0000-000000000001", "--watch"],
                 capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 75)
             self.assertIn("wake state is missing or invalid", result.stderr)
             self.assertFalse(state.exists())
+    def test_wake_cli_requires_absolute_regular_executable(self):
+        with trusted_executable_tempdir() as directory:
+            root = Path(directory)
+            executable = root / "codex"
+            executable.write_text("#!/bin/sh\nexit 0\n")
+            executable.chmod(0o700)
+            link = root / "codex-link"
+            link.symlink_to(executable)
+            allowlist = root / "allowlist.json"
+            allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
+            allowlist.chmod(0o600)
+            args = [sys.executable, str(Path(__file__).with_name("wake_codex.py")),
+                    "--consumer", "codex-repo", "--db", str(root / "db"),
+                    "--state", str(root / "state"), "--repo", str(root),
+                    "--codex-home", str(root), "--allowlist-file", str(allowlist), "--session",
+                    "00000000-0000-0000-0000-000000000001"]
+            for candidate in ("codex", str(link)):
+                with self.subTest(candidate=candidate):
+                    result = subprocess.run(args + ["--codex-bin", candidate],
+                                            cwd=root, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("absolute regular file", result.stderr)
+            result = subprocess.run(args + ["--codex-bin", str(executable)],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 2)
+            self.assertNotIn("absolute regular file", result.stderr)
+            loose = root / "loose"
+            loose.mkdir(mode=0o700)
+            loose.chmod(0o770)
+            loose_bin = loose / "codex"
+            loose_bin.write_text("#!/bin/sh\nexit 0\n")
+            loose_bin.chmod(0o700)
+            result = subprocess.run(args + ["--codex-bin", str(loose_bin)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("writable by another account", result.stderr)
+            loose.chmod(0o700)
+            loose_bin.chmod(0o770)
+            result = subprocess.run(args + ["--codex-bin", str(loose_bin)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("writable by another account", result.stderr)
 
     def test_routes_reject_shared_ports(self):
         with self.assertRaises(ValueError):
@@ -361,12 +415,15 @@ class DoorbellTests(unittest.TestCase):
 
     def test_watch_backs_off_on_transient_failure(self):
         import wake_codex
-        with tempfile.TemporaryDirectory() as directory:
+        with trusted_executable_tempdir() as directory:
             allowlist = Path(directory) / "allowlist.json"
             allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
             allowlist.chmod(0o600)
+            codex_bin = Path(directory) / "codex"
+            codex_bin.write_text("#!/bin/sh\nexit 0\n")
+            codex_bin.chmod(0o700)
             argv = ["wake_codex", "--consumer", "codex-repo", "--db", "db", "--state", "state",
-                    "--repo", "repo", "--codex-home", "home", "--allowlist-file", str(allowlist), "--session",
+                    "--repo", "repo", "--codex-home", "home", "--allowlist-file", str(allowlist), "--codex-bin", str(codex_bin), "--session",
                     "00000000-0000-0000-0000-000000000001", "--watch"]
             with patch.object(sys, "argv", argv), patch("wake_codex.dispatch", side_effect=sqlite3.Error("fixture")), \
                     patch("wake_codex.time.sleep", side_effect=KeyboardInterrupt) as sleep:
