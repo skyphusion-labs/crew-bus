@@ -1,6 +1,8 @@
+import argparse
 import hashlib
 import hmac
 import http.client
+import io
 import json
 import os
 import socket
@@ -16,6 +18,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+import wake_codex
 from doorbell import Handler, Listener, Mux, initialize, routes
 from wake_codex import (MAX_PER_HOUR, PendingReview, RateLimit, RESUME_WARNING,
                         StateError, ThreadPolicyError, dispatch, initialize_state, wake_prompt,
@@ -30,7 +33,7 @@ def trusted_executable_tempdir():
     for parent in (Path(tempfile.gettempdir()), Path.home()):
         if all(part.stat().st_uid in (0, os.getuid()) and not part.stat().st_mode & 0o022
                for part in (parent, *parent.parents)):
-            return tempfile.TemporaryDirectory(dir=parent)
+            return tempfile.TemporaryDirectory(dir=parent.resolve())
     raise RuntimeError("no trusted fixture directory")
 
 
@@ -224,11 +227,161 @@ class DoorbellTests(unittest.TestCase):
             with self.assertRaises(ThreadPolicyError):
                 verify_home_config(home, repo, template)
             config.write_text(template.read_text())
+            for loose in (config, template, home):
+                mode = loose.stat().st_mode & 0o777
+                loose.chmod(mode | 0o022)
+                with self.subTest(loose=loose.name), self.assertRaises(ThreadPolicyError):
+                    verify_home_config(home, repo, template)
+                loose.chmod(mode)
+            with patch("wake_codex.Path.home", return_value=root):
+                (root / ".codex").symlink_to(home)
+                with self.assertRaises(ThreadPolicyError):
+                    verify_home_config(home, repo, template)
+                (root / ".codex").unlink()
             override = root / ".codex" / "config.toml"
             override.parent.mkdir()
             override.write_text('sandbox_mode = "danger-full-access"\n')
             with self.assertRaises(ThreadPolicyError):
                 verify_home_config(home, repo, template)
+
+    def test_unlisted_or_loginless_event_actor_is_refused(self):
+        ref = {"repo": "skyphusion-labs/fixture", "number": "12"}
+
+        def check(actor_id, login):
+            return wake_codex.checked_ref({"from": "github-webhook", "ref": ref,
+                                           "event_actor": {"id": actor_id, "login": login}})
+
+        with patch("wake_codex.ALLOWED_ACTORS",
+                   {"1": "fixture-actor", "3": None, "4": "", "5": 7}):
+            self.assertEqual(check(1, "fixture-actor"), "skyphusion-labs/fixture#12")
+            for actor_id, login in ((999, None), (999, "fixture-actor"), (3, None), (4, ""),
+                                    (5, 7), (1, "other-actor"), ("1", "fixture-actor")):
+                with self.subTest(actor_id=actor_id, login=login):
+                    self.assertIsNone(check(actor_id, login))
+
+    def run_main(self, root, *extra, widen=False):
+        """Run main() over a real restricted home with dispatch replaced."""
+        codex_bin = root / "codex"
+        codex_bin.write_text("#!/bin/sh\nexit 0\n")
+        codex_bin.chmod(0o700)
+        allowlist = root / "allowlist.json"
+        allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
+        allowlist.chmod(0o600)
+        home = root / "reporter"
+        home.mkdir(mode=0o700, exist_ok=True)
+        template = root / "restricted.toml"
+        template.write_text('sandbox_mode = "read-only"\n')
+        config = home / "config.toml"
+        config.write_text(template.read_text() +
+                          ('\n[mcp_servers.extra]\nurl = "https://fixture.example"\n' if widen else ""))
+        argv = ["wake_codex", "--consumer", "codex-repo", "--db", "db", "--state", "state",
+                "--repo", str(root), "--codex-home", str(home), "--allowlist-file", str(allowlist),
+                "--codex-bin", str(codex_bin), "--github-token-file", "token",
+                "--session", "00000000-0000-0000-0000-000000000001", *extra]
+        if "--no-template" in argv:
+            argv.remove("--no-template")
+        else:
+            argv += ["--home-template", str(template)]
+        stderr = io.StringIO()
+        with patch.object(sys, "argv", argv), patch("sys.stderr", stderr), \
+                patch("wake_codex.dispatch", return_value=False) as dispatched, \
+                patch("wake_codex.time.sleep", side_effect=KeyboardInterrupt):
+            try:
+                code = wake_codex.main()
+            except KeyboardInterrupt:
+                code = "looping"
+        return code, dispatched, stderr.getvalue()
+
+    def test_every_dispatch_path_checks_the_restricted_home(self):
+        for extra in ((), ("--watch",)):
+            with self.subTest(extra=extra), trusted_executable_tempdir() as directory:
+                root = Path(directory)
+                code, dispatched, stderr = self.run_main(root, *extra, widen=True)
+                self.assertEqual(code, 75)
+                dispatched.assert_not_called()
+                self.assertIn("restricted home config changed", stderr)
+                code, dispatched, _ = self.run_main(root, *extra, "--no-template")
+                self.assertEqual(code, 75)
+                dispatched.assert_not_called()
+                code, dispatched, _ = self.run_main(root, *extra)
+                self.assertEqual(code, "looping" if extra else 0)
+                dispatched.assert_called_once()
+
+    def test_self_check_item_must_confirm_before_dispatch(self):
+        flag = ("--self-check-item", "skyphusion-labs/fixture#12")
+        for extra in (flag, (*flag, "--watch")):
+            with self.subTest(extra=extra), trusted_executable_tempdir() as directory:
+                root = Path(directory)
+                with patch("wake_codex.inspect_item", return_value=None) as github:
+                    code, dispatched, stderr = self.run_main(root, *extra)
+                self.assertEqual(code, 75)
+                dispatched.assert_not_called()
+                self.assertIn("self-check-failed", stderr)
+                self.assertEqual(github.call_args.args[:2], ("skyphusion-labs/fixture", "12"))
+                with patch("wake_codex.inspect_item", return_value={"kind": "Issue"}):
+                    _, dispatched, _ = self.run_main(root, *extra)
+                dispatched.assert_called_once()
+
+    def test_failed_self_check_leaves_the_cursor(self):
+        with trusted_executable_tempdir() as directory:
+            root = Path(directory)
+            db, state = root / "rings.db", root / "state.json"
+            initialize(db, "codex-repo")
+            initialize_state(db, state, "codex-repo", root,
+                             "00000000-0000-0000-0000-000000000001", root)
+            insert(db, "m1")
+            before = state.read_text()
+            (root / "restricted.toml").write_text('sandbox_mode = "read-only"\n')
+            (root / "config.toml").write_text('sandbox_mode = "read-only"\n')
+            allowlist = root / "allowlist.json"
+            allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
+            allowlist.chmod(0o600)
+            codex_bin = root / "codex"
+            codex_bin.write_text("#!/bin/sh\nexit 0\n")
+            codex_bin.chmod(0o700)
+            argv = ["wake_codex", "--consumer", "codex-repo", "--db", str(db), "--state", str(state),
+                    "--repo", str(root), "--codex-home", str(root), "--allowlist-file", str(allowlist),
+                    "--codex-bin", str(codex_bin), "--github-token-file", "token",
+                    "--home-template", str(root / "restricted.toml"),
+                    "--session", "00000000-0000-0000-0000-000000000001",
+                    "--self-check-item", "skyphusion-labs/fixture#12"]
+            with patch.object(sys, "argv", argv), patch("sys.stderr", io.StringIO()), \
+                    patch("wake_codex.inspect_item", return_value=None):
+                self.assertEqual(wake_codex.main(), 75)
+            self.assertEqual(state.read_text(), before)
+
+    def test_self_check_item_shape_is_refused_early(self):
+        for value in ("other-org/x#1", "skyphusion-labs/x", "skyphusion-labs/x#0"):
+            with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
+                wake_codex.pointer(value)
+
+    def test_codex_bin_must_equal_its_resolved_path(self):
+        with trusted_executable_tempdir() as directory:
+            root = Path(directory)
+            real = root / "real"
+            real.mkdir(mode=0o700)
+            (root / "via").symlink_to(real)
+            executable = real / "codex"
+            executable.write_text("#!/bin/sh\nexit 0\n")
+            executable.chmod(0o700)
+            allowlist = root / "allowlist.json"
+            allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')
+            allowlist.chmod(0o600)
+            args = [sys.executable, str(Path(__file__).with_name("wake_codex.py")),
+                    "--consumer", "codex-repo", "--db", str(root / "db"),
+                    "--state", str(root / "state"), "--repo", str(root),
+                    "--codex-home", str(root), "--allowlist-file", str(allowlist),
+                    "--github-token-file", "token",
+                    "--session", "00000000-0000-0000-0000-000000000001"]
+            for candidate, cwd in ((str(root / "via" / "codex"), root),
+                                   (str(real) + "/../real/codex", root),
+                                   ("real/codex", root)):
+                with self.subTest(candidate=candidate):
+                    result = subprocess.run(args + ["--codex-bin", candidate], cwd=cwd,
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("at its resolved path", result.stderr)
+
     def test_pointer_actor_and_thread_policy_gate_queue_together(self):
         self.policy_patch.stop()
         with tempfile.TemporaryDirectory() as directory:
@@ -546,7 +699,6 @@ class DoorbellTests(unittest.TestCase):
             self.assertFalse((root / "rings.db").exists())
 
     def test_watch_backs_off_on_transient_failure(self):
-        import wake_codex
         with trusted_executable_tempdir() as directory:
             allowlist = Path(directory) / "allowlist.json"
             allowlist.write_text('{"actors":{"1":"fixture"},"senders":["fixture-sender"]}')

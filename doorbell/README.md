@@ -67,7 +67,21 @@ Prove a harmless write receives 403 before the first load. Before wake, the
 dispatcher queries only the named item's author and editor on GitHub and checks
 both against the private numeric roster. It does not fetch item text or pass a
 bus body in the wake prompt. An unconfirmed item is skipped and its receipt
-consumed; an API measurement failure stops wake. A signed GitHub webhook ring
+consumed; an API measurement failure stops wake. Each skip writes one line,
+`crew-bus wake skip: <code>`, with one of these codes.
+
+| Code | Meaning |
+|---|---|
+| `item-not-visible` | GitHub found no such item for this token. Check the token repository access. |
+| `item-mismatch` | The returned item is not the named issue or pull request. |
+| `actor-not-listed` | The author or editor is not on the private roster. |
+| `pointer-invalid` | The pointer shape was refused before the lookup. |
+
+Pass `--self-check-item skyphusion-labs/<repo>#<number>` to prove the token
+before the first dispatch. Name an item that the token can read and whose
+author and editor are on the roster. If it does not confirm, the dispatcher
+stops with exit 75 (`self-check-failed`) and does not move the cursor. The flag
+is optional and covers only the repository that it names. A signed GitHub webhook ring
 also requires its event sender's numeric ID and login to match the roster.
 
 Both desktop readers require the same private JSON allowlist path. Its `actors` map
@@ -87,7 +101,7 @@ python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db -
 python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --codex-bin /private/path/codex --github-token-file /private/path/github-read.token --home-template /private/path/restricted.toml --session 00000000-0000-0000-0000-000000000001 --watch
 ```
 
-On an unattended start, the dispatcher compares the dedicated home config to
+Before every dispatch, with or without `--watch`, the dispatcher compares the dedicated home config to
 the private restricted template and refuses repo config overrides. It also
 reads the target thread's last saved turn context before every
 queue attempt. It requires a read-only sandbox, `on-request` approvals and the
@@ -97,7 +111,8 @@ A wake grants no approval or authority. It asks the lead to check a GitHub item
 only after the sender and reference pass local validation. A receipt without a
 checked pointer does not wake.
 
-Without `--watch`, the command checks once. Receipts are coalesced for at least
+Without `--watch`, the command checks once. It needs `--home-template` too.
+`--codex-bin` must be the resolved path of the executable. Receipts are coalesced for at least
 60 seconds between wakes. The dispatcher stops at 10 attempts per rolling hour.
 The attempt history is stored with the cursor. Do not run under an automatic
 restart supervisor without backoff and operator review of a stopped job.
