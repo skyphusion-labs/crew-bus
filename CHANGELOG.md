@@ -1,3 +1,17 @@
+## v0.9.0
+
+MINOR: doorbell rings and routed GitHub events now carry a checked pointer to the sender and the GitHub item (crew-bus#192, crew-bus#195).
+
+- Worker: the signed ring adds `from`. When the message refs name a `skyphusion-labs` repository and a PR or issue number, it also adds `ref` (`repo`, `number`). The ring still carries no message body.
+- Worker: GitHub ingress stores the numeric ID of the event sender. A routed message adds `refs.event_actor` (`id`, `login`) when both are valid, and its ring adds `event_actor`. Migration 0005 adds `github_events.actor_id`; the deploy workflow applies it before the new code.
+- Worker: the `bus_webhook_set` tool description states the new ring fields. No new binding, var or secret.
+- Repo tooling (not part of the Worker): the desktop wake readers in `doorbell/` use only the checked pointer and no longer ask an agent to poll the inbox. The wake checks the pointer, the target thread policy, a pinned Codex executable and a private roster, and requires explicit state enrollment (crew-bus#191, #192, #193, #194, #195).
+- Upgrade order for `doorbell/`: deploy this Worker before the listener moves to this code. The new listener refuses a ring without `from`. Both desktop readers now require `--allowlist-file`.
+
+The unattended wake is not yet proven live and is off by default.
+
+The MCP package stays on its independent release train.
+
 ## v0.8.2
 
 PATCH: add the `LAPTOP_DOORBELL_VPC` Workers VPC binding for the laptop doorbell mux (crew-bus#189, skyphusion-labs/fleet-chezmoi#3016).
