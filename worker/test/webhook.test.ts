@@ -618,6 +618,26 @@ describe("webhook vpc firing (#40)", () => {
     expect(state.webhook_deliveries![0]!.delivered_at).not.toBeNull();
   });
 
+  it("carries only a checked signed event actor for GitHub routed rings", async () => {
+    const db = makeFakeD1(freshState());
+    const roster = ["receiver", "github-webhook"];
+    await setWebhook(db, "receiver", { vpc: { binding: VPC_BINDING }, secret: "fixture" });
+    const { binding, calls } = fakeVpcBinding(204);
+    const msg = await sendMessage(db, "github-webhook", {
+      channel: "general", to: ["receiver"], type: "status", body: "outside text",
+      refs: { repo: "skyphusion-labs/fixture", pr: "12",
+        event_actor: { id: 1, login: "fixture-user" } },
+    }, roster);
+    await fireWebhooks({ DB: db, [VPC_BINDING]: binding } as unknown as Env,
+      msg, roster, { sleep: noSleep });
+    expect(calls).toHaveLength(1);
+    const payload = JSON.parse(String(calls[0]!.init.body));
+    expect(payload).toMatchObject({ from: "github-webhook",
+      ref: { repo: "skyphusion-labs/fixture", number: "12" },
+      event_actor: { id: 1, login: "fixture-user" } });
+    expect(JSON.stringify(payload)).not.toContain("outside text");
+  });
+
   it("url rows are unaffected: a url endpoint uses the url fetch, never a binding", async () => {
     const db = makeFakeD1(freshState());
     const roster = ["mackaye", "albini"];

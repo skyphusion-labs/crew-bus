@@ -32,10 +32,14 @@ function fixture() {
 describe("GitHub routing", () => {
   it("publishes once to the configured recipient and preserves ack requirements", async () => {
     const { db, env } = fixture();
+    db.exec("UPDATE github_events SET actor='fixture-user', actor_id=1 WHERE delivery_id='d1'");
     await Promise.all([routeGithubEvent(env as never, "d1"), routeGithubEvent(env as never, "d1")]);
     const messages = db.prepare("SELECT * FROM messages").all();
     expect(messages).toHaveLength(1);
     expect(messages[0]).toMatchObject({ to_json: '["alpha"]', requires_ack: 1, type: "status" });
+    expect(JSON.parse(String(messages[0].refs_json))).toMatchObject({
+      event_actor: { id: 1, login: "fixture-user" },
+    });
     expect(db.prepare("SELECT route_state FROM github_events").get()).toMatchObject({ route_state: "routed" });
     db.close();
   });

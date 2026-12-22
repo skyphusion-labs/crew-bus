@@ -12,6 +12,7 @@ export interface MessageRefs {
   issue?: string;
   branch?: string;
   pr?: string | null;
+  event_actor?: { id: number; login: string };
 }
 
 export interface BusMessage {

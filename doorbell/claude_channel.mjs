@@ -15,7 +15,7 @@ const { values } = parseArgs({ options: {
   "allowlist-file": { type: "string" },
 } });
 const validId = value => typeof value === "string" && value.length >= 1 && value.length <= 80 && !/[^a-zA-Z0-9_-]/.test(value);
-function readSenders(path) {
+function readAllowlist(path) {
   if (!path || !isAbsolute(path)) throw new Error("Private allowlist path is required");
   if (!Number.isInteger(constants.O_NOFOLLOW)) throw new Error("No-follow file opens are unavailable");
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -31,15 +31,25 @@ function readSenders(path) {
   }
   if (!data || Object.keys(data).sort().join(",") !== "actors,senders" ||
       !data.actors || typeof data.actors !== "object" || !Object.keys(data.actors).length ||
+      Object.entries(data.actors).some(([id, login]) => !/^[1-9][0-9]*$/.test(id) ||
+        typeof login !== "string" || !/^[A-Za-z0-9-]{1,100}$/.test(login)) ||
       !Array.isArray(data.senders) || !data.senders.length ||
       data.senders.some(s => typeof s !== "string" || !validId(s)) ||
       new Set(data.senders).size !== data.senders.length)
     throw new Error("Private allowlist is invalid");
-  return new Set(data.senders);
+  return data;
 }
-const allowedSenders = readSenders(values["allowlist-file"]);
+const allowlist = readAllowlist(values["allowlist-file"]);
+const allowedSenders = new Set(allowlist.senders);
 function checkedRef(receipt) {
-  if (!allowedSenders.has(receipt?.from) || receipt?.from === "github-webhook") return null;
+  if (!allowedSenders.has(receipt?.from)) return null;
+  if (receipt.from === "github-webhook") {
+    const actor = receipt.event_actor;
+    if (!actor || typeof actor !== "object" || Array.isArray(actor) ||
+        Object.keys(actor).sort().join(",") !== "id,login" ||
+        !Number.isSafeInteger(actor.id) || actor.id < 1 ||
+        allowlist.actors[String(actor.id)] !== actor.login) return null;
+  }
   const ref = receipt?.ref;
   if (!ref || typeof ref !== "object" || Array.isArray(ref) ||
       Object.keys(ref).sort().join(",") !== "number,repo") return null;

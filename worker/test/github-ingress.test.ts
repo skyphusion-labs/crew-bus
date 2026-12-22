@@ -7,7 +7,7 @@ import { handleGithubWebhook } from "../src/github-ingress";
 const secret = "synthetic-fixture-secret";
 function fixture() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const f of ["0002_github_events", "0003_github_routing", "0004_github_conclusion"])
+  for (const f of ["0002_github_events", "0003_github_routing", "0004_github_conclusion", "0005_github_actor_id"])
     sqlite.exec(readFileSync(`migrations/${f}.sql`, "utf8"));
   const DB = {
     prepare(sql: string) {
@@ -20,7 +20,7 @@ function fixture() {
 }
 const payload = {
   action: "submitted", repository: { full_name: "example/project" },
-  sender: { login: "reviewer" }, pull_request: { number: 12, head: { sha: "a".repeat(40) } },
+  sender: { id: 1, login: "reviewer" }, pull_request: { number: 12, head: { sha: "a".repeat(40) } },
   review: { body: "private text must not be stored" },
 };
 function request(body: unknown = payload, event = "pull_request_review", delivery = "delivery-1", signed = true) {
@@ -58,7 +58,7 @@ describe("GitHub ingress", () => {
     const rows = sqlite.prepare("SELECT * FROM github_events").all();
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toContain("private text");
-    expect(rows[0]).toMatchObject({ pr: 12, actor: "reviewer", commit_sha: "a".repeat(40), url: "https://github.com/example/project/pull/12" });
+    expect(rows[0]).toMatchObject({ pr: 12, actor: "reviewer", actor_id: 1, commit_sha: "a".repeat(40), url: "https://github.com/example/project/pull/12" });
     sqlite.close();
   });
   it("ignores unsupported events and missing PR associations", async () => {

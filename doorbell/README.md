@@ -51,6 +51,8 @@ restarts. A 204 means the receipt was saved or already existed. A receipt
 does not prove that an agent read the bus. The database grows over time and
 must be retained while its dispatcher state is in use. Archive and reset the
 database and dispatcher state together when needed.
+Deploy the Worker that sends `from` and the signed event actor before moving the
+laptop listener to this code. The new listener refuses an invalid ring shape.
 
 ## Optional Codex CLI wake
 
@@ -59,6 +61,14 @@ Configure a separate private Codex home for each lead with restricted permission
 and no crew-bus MCP server. Use the UUID of the intended
 session. The dispatcher uses `codex queue --thread UUID --resume`. It never uses the most recent session as a fallback.
 It passes a fixed prompt and does not execute notification content.
+Give the dispatcher a private, mode 0600 file containing a GitHub token with
+Metadata, Issues: read and Pull requests: read on the selected repositories.
+Prove a harmless write receives 403 before the first load. Before wake, the
+dispatcher queries only the named item's author and editor on GitHub and checks
+both against the private numeric roster. It does not fetch item text or pass a
+bus body in the wake prompt. An unconfirmed item is skipped and its receipt
+consumed; an API measurement failure stops wake. A signed GitHub webhook ring
+also requires its event sender's numeric ID and login to match the roster.
 
 Both desktop readers require the same private JSON allowlist path. Its `actors` map
 uses numeric GitHub IDs as keys and logins as values; `senders` lists the bus
@@ -70,14 +80,16 @@ Initialization records the current receipt position and does not queue a wake
 for older rings. Use the same consumer, paths and session UUID for both commands.
 
 ```sh
-python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --codex-bin /private/path/codex --session 00000000-0000-0000-0000-000000000001 --initialize-state
+python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --codex-bin /private/path/codex --github-token-file /private/path/github-read.token --session 00000000-0000-0000-0000-000000000001 --initialize-state
 ```
 
 ```sh
-python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --codex-bin /private/path/codex --session 00000000-0000-0000-0000-000000000001 --watch
+python3 doorbell/wake_codex.py --consumer codex-repo-a --db /private/path/a.db --state /private/path/a-state.json --repo /private/path/repo-a --codex-home /private/path/a-codex --allowlist-file /private/path/allowlist.json --codex-bin /private/path/codex --github-token-file /private/path/github-read.token --home-template /private/path/restricted.toml --session 00000000-0000-0000-0000-000000000001 --watch
 ```
 
-The dispatcher reads the target thread's last saved turn context before every
+On an unattended start, the dispatcher compares the dedicated home config to
+the private restricted template and refuses repo config overrides. It also
+reads the target thread's last saved turn context before every
 queue attempt. It requires a read-only sandbox, `on-request` approvals and the
 `user` reviewer. Missing, ambiguous, malformed or wider policy stops wake with
 exit 75. The queue command itself does not set the next turn's permissions.
